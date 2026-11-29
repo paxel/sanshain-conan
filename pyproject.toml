@@ -1,6 +1,6 @@
 [project]
 name = "sanshain-conan"
-version = "2.5.1"
+version = "2.6.0"
 description = "Conan extension for Sanshain OpenAPI service"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,7 +30,7 @@ exclude = ["/fuzz"]
 [dependency-groups]
 # The tools that check the package: the commands of the shared Python gate.
 dev = [
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",

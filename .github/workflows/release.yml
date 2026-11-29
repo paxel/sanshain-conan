@@ -51,7 +51,7 @@ jobs:
 
   gate:
     needs: version
-    uses: paxel/gates/.github/workflows/release-gate.yml@02a81ad45b815cbed94f9bb6841424a624e8155f # v1.2.0
+    uses: paxel/gates/.github/workflows/release-gate.yml@dbf6f6086174ef97fe465d3ffee31bf3985f5b81 # v1.4.1
     permissions:
       contents: read
       security-events: read
@@ -69,7 +69,7 @@ jobs:
         with:
           persist-credentials: false
       # The Python .python-version pins, the one CI tested with.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       # Only the locked versions, only wheels: no dependency is built from its source archive,
       # which would run its setup code here. The project itself is the one exception.
       - name: Install dependencies
@@ -90,7 +90,7 @@ jobs:
 
   provenance:
     needs: build
-    uses: paxel/gates/.github/workflows/provenance.yml@02a81ad45b815cbed94f9bb6841424a624e8155f # v1.2.0
+    uses: paxel/gates/.github/workflows/provenance.yml@dbf6f6086174ef97fe465d3ffee31bf3985f5b81 # v1.4.1
     permissions:
       contents: read
       id-token: write

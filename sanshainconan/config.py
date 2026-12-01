@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -160,6 +161,10 @@ class SanshainConfig:
         self.provide: Any = data.get("provide")
         self.provides: Any = data.get("provides", [])
         self.requires: Any = data.get("requires", [])
+        # The `requires` section with every scalar as the text written in the
+        # file (load_config sets it): what requires_hash reads, so that an
+        # unquoted `version: 1.10` hashes as 1.10, as in every Sanshain client.
+        self.requires_as_written: Any = None
 
         # Order: legacy-field rejections, then unknown fields (the cat; under
         # strict they fail here), then the remaining validation error — so a
@@ -275,6 +280,43 @@ class SanshainConfig:
                     "is not supported; the only combination is apiType: asyncapi with format: openapi"
                 )
 
+    def requires_hash(self) -> str | None:
+        """The hash of the `requires` section, sent with every require so that
+        Sanshain Service 2.18.0 numbers this Consumer's require-set versions.
+
+        One line per endpoint: serviceName, apiType (lower case, grpc written
+        proto, openapi when unset), version as written, method (upper case for
+        openapi, as written otherwise) and path, joined by a tab and ended by a
+        newline. The lines are sorted by their UTF-8 bytes, a repeated line
+        counts once, and the hash is the SHA-256 of them as 64 lower-case hex
+        digits. None when the section has no endpoint. The fields are taken as
+        written in sanshain.yaml (requires_as_written) when the config was
+        loaded from a file.
+        """
+
+        def text(value: object) -> str:
+            return "" if value is None else str(value)
+
+        lines: set[bytes] = set()
+        written = self.requires_as_written
+        for req in written if isinstance(written, list) else self.requires or []:
+            if not isinstance(req, dict) or not isinstance(req.get("endpoints"), list):
+                continue
+            api_type = text(req.get("apiType") or "openapi").lower()
+            api_type = "proto" if api_type == "grpc" else api_type
+            for endpoint in req["endpoints"]:
+                if not isinstance(endpoint, dict):
+                    continue
+                method = text(endpoint.get("method"))
+                if api_type == "openapi":
+                    method = method.upper()
+                fields = (text(req.get("serviceName")), api_type, text(req.get("version")), method)
+                line = "\t".join((*fields, text(endpoint.get("path")))) + "\n"
+                lines.add(line.encode("utf-8"))
+        if not lines:
+            return None
+        return hashlib.sha256(b"".join(sorted(lines))).hexdigest()
+
     def _validate_annotations(self) -> None:
         """Every entry has the strings scope (version or system), name and
         value; a violation names its entry. Wrong types are errors, never
@@ -310,7 +352,11 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
 
     try:
         with open(path, encoding="utf-8-sig") as f:  # UTF-8, BOM stripped
-            data = yaml.safe_load(f)
+            text = f.read()
+        data = yaml.safe_load(text)
+        # The node tree, whose scalars keep the text written in the file: the
+        # require-set hash reads the `requires` section from it.
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError as e:
         raise ConfigError(f"Failed to parse YAML: {e}") from e
     except OSError as e:
@@ -325,4 +371,28 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
         raise ConfigError(f"Config file is empty: {path}")
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must be a mapping of settings, such as sanshainUrl: <url>")
-    return SanshainConfig(data, best_effort)
+    config = SanshainConfig(data, best_effort)
+    config.requires_as_written = _requires_as_written(root)
+    return config
+
+
+def _as_written(node: yaml.Node) -> Any:
+    """A node as plain data, every scalar as the text written in the file.
+    Merge keys (`<<`) are not applied here."""
+    if isinstance(node, yaml.MappingNode):
+        return {_as_written(key): _as_written(value) for key, value in node.value}
+    if isinstance(node, yaml.SequenceNode):
+        return [_as_written(item) for item in node.value]
+    return node.value
+
+
+def _requires_as_written(root: yaml.Node | None) -> Any:
+    """The `requires` section of the file with its scalars as written; None
+    when there is none or it refers to itself."""
+    for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
+        if isinstance(key, yaml.ScalarNode) and key.value == "requires":
+            try:
+                return _as_written(value)
+            except RecursionError:
+                return None
+    return None

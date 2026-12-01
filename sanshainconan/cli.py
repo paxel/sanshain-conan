@@ -178,14 +178,15 @@ def main() -> None:
         # Every Sanshain-Warning header is printed; under strict it fails the command.
         client = SanshainClient(config.sanshain_url, insecure=args.insecure, on_warning=warn, strict=strict)
         trunk, tag = resolve_stream(args.trunk, args.tag, strict=strict, warn=warn)
-        # The git HEAD, the branch's last resort, is read in the project: the folder of sanshain.yaml.
+        # The git HEAD, the branch's last resort, is read where the command runs: the build's
+        # checkout. A path given on the command line never reaches a file read.
         origin = resolve_origin(
             args.build_url,
             args.change_url,
             args.tickets,
             args.note,
             branch=args.branch,
-            directory=os.path.dirname(os.path.abspath(args.config)),
+            directory=os.getcwd(),
         )
         # Every entry is filled on every command; the client sends what each call may carry.
         annotations = resolve_annotations(config, args.set, strict)

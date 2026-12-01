@@ -250,7 +250,7 @@ class TestCommandAndHelperSendTheBranch(unittest.TestCase):
         with open(os.path.join(self.project, "api.yaml"), "w", encoding="utf-8") as f:
             f.write("openapi: 3.0.0\n")
 
-    def _provide(self, argv: list[str], env: dict[str, str]) -> dict[str, object]:
+    def _provide(self, argv: list[str], env: dict[str, str], cwd: str | None = None) -> dict[str, object]:
         client = mock.Mock()
         client.provide.return_value = PROVIDE_OK
         with mock.patch.dict(os.environ, env, clear=True):
@@ -259,7 +259,12 @@ class TestCommandAndHelperSendTheBranch(unittest.TestCase):
                     "sys.argv", ["sanshain-conan", "--config", self.config_file, *argv, "provide"]
                 ):
                     with contextlib.redirect_stdout(io.StringIO()):
-                        main()
+                        previous = os.getcwd()
+                        os.chdir(cwd or self.project)
+                        try:
+                            main()
+                        finally:
+                            os.chdir(previous)
         origin: dict[str, object] = client.provide.call_args[1]["origin"]
         return origin
 
@@ -269,6 +274,11 @@ class TestCommandAndHelperSendTheBranch(unittest.TestCase):
         )
         self.assertEqual(self._provide([], {"SANSHAIN_BRANCH": "env"}), {"git_branch": "env"})
         self.assertEqual(self._provide([], {}), {"git_branch": "from-git"})
+
+    def test_the_command_reads_the_git_head_where_it_runs(self) -> None:
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.assertEqual(self._provide([], {}, cwd=outside), {})
 
     def test_the_helper_reads_the_git_head_of_the_config_folder(self) -> None:
         conanfile = SimpleNamespace(

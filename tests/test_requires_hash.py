@@ -92,6 +92,19 @@ class TestRequiresHash(unittest.TestCase):
         self.assertEqual(loaded("1.10"), loaded('"1.10"'))
         self.assertNotEqual(loaded("1.10"), loaded("1.1"))
 
+    def test_a_section_that_refers_to_itself_is_hashed_from_the_loaded_values(self) -> None:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = os.path.join(folder, "sanshain.yaml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                "sanshainUrl: http://x\nrequires:\n  - serviceName: orders\n    version: 1.0.0\n"
+                "    outputDirectory: gen\n    endpoints: &e\n      - method: GET\n        path: *e\n"
+            )
+        config = load_config(path)
+        self.assertIsNone(config.requires_as_written)
+        self.assertIsNotNone(config.requires_hash())
+
     def test_sorted_by_utf8_bytes(self) -> None:
         # U+FFFD sorts before U+10000 in UTF-16 units but after it in UTF-8 bytes.
         high, low = require("\U00010000", "1", ("GET", "/")), require("�", "1", ("GET", "/"))

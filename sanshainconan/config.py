@@ -354,9 +354,9 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
         with open(path, encoding="utf-8-sig") as f:  # UTF-8, BOM stripped
             text = f.read()
         data = yaml.safe_load(text)
-        # Every scalar as its text, for the require-set hash; parsed after the
-        # safe load, so a file that loads also loads here.
-        as_written = yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506 - BaseLoader builds strings, lists and dicts only
+        # The node tree, whose scalars keep the text written in the file: the
+        # require-set hash reads the `requires` section from it.
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError as e:
         raise ConfigError(f"Failed to parse YAML: {e}") from e
     except OSError as e:
@@ -372,6 +372,27 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must be a mapping of settings, such as sanshainUrl: <url>")
     config = SanshainConfig(data, best_effort)
-    if isinstance(as_written, dict):
-        config.requires_as_written = as_written.get("requires")
+    config.requires_as_written = _requires_as_written(root)
     return config
+
+
+def _as_written(node: yaml.Node) -> Any:
+    """A node as plain data, every scalar as the text written in the file.
+    Merge keys (`<<`) are not applied here."""
+    if isinstance(node, yaml.MappingNode):
+        return {_as_written(key): _as_written(value) for key, value in node.value}
+    if isinstance(node, yaml.SequenceNode):
+        return [_as_written(item) for item in node.value]
+    return node.value
+
+
+def _requires_as_written(root: yaml.Node | None) -> Any:
+    """The `requires` section of the file with its scalars as written; None
+    when there is none or it refers to itself."""
+    for key, value in root.value if isinstance(root, yaml.MappingNode) else []:
+        if isinstance(key, yaml.ScalarNode) and key.value == "requires":
+            try:
+                return _as_written(value)
+            except RecursionError:
+                return None
+    return None

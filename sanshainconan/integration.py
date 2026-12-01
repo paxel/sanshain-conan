@@ -70,9 +70,11 @@ class Sanshain:
         self.client = SanshainClient(
             self.config.sanshain_url, on_warning=self._warn, strict=self.config.strict
         )
-        # Why this build provides: build and change URL from the runner,
-        # tickets and note from SANSHAIN_TICKETS / SANSHAIN_NOTE.
-        self.origin = resolve_origin()
+        # Why this build provides: build and change URL and the branches from
+        # the runner, tickets and note from SANSHAIN_TICKETS / SANSHAIN_NOTE;
+        # the branch from SANSHAIN_BRANCH, else the runner, else the git HEAD
+        # of the repository the config's folder belongs to.
+        self.origin = resolve_origin(directory=self.base_path)
         try:
             self.trunk, self.tag = resolve_stream(strict=self.config.strict, warn=self._warn)
         except StrictError as e:
@@ -271,6 +273,7 @@ class Sanshain:
                 self.conanfile.output.info(f"Sanshain: subscription {line}")
 
     def require(self) -> None:
+        requires_hash = self.config.requires_hash()
         for req in self.config.requires:
             service_name = req["serviceName"]
             output_dir = req["outputDirectory"]
@@ -300,6 +303,7 @@ class Sanshain:
                         tag=self.tag,
                         fmt=fmt,
                         annotations=self.annotations,
+                        requires_hash=requires_hash,
                     )
                 else:
                     ep = endpoints[0]
@@ -315,6 +319,7 @@ class Sanshain:
                         tag=self.tag,
                         fmt=fmt,
                         annotations=self.annotations,
+                        requires_hash=requires_hash,
                     )
 
                 ext = "proto" if api_type in ("proto", "grpc") else "yaml"

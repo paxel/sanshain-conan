@@ -112,6 +112,12 @@ def main() -> None:
         "--note", default=None, help="one line of intent for this provide (also SANSHAIN_NOTE)"
     )
     parser.add_argument(
+        "--branch",
+        default=None,
+        help="the git branch this build was built from (also SANSHAIN_BRANCH; default: the runner's "
+        "variable, else the repository's git HEAD)",
+    )
+    parser.add_argument(
         "--set",
         action="append",
         type=set_argument,
@@ -172,7 +178,15 @@ def main() -> None:
         # Every Sanshain-Warning header is printed; under strict it fails the command.
         client = SanshainClient(config.sanshain_url, insecure=args.insecure, on_warning=warn, strict=strict)
         trunk, tag = resolve_stream(args.trunk, args.tag, strict=strict, warn=warn)
-        origin = resolve_origin(args.build_url, args.change_url, args.tickets, args.note)
+        # The git HEAD, the branch's last resort, is read in the project: the folder of sanshain.yaml.
+        origin = resolve_origin(
+            args.build_url,
+            args.change_url,
+            args.tickets,
+            args.note,
+            branch=args.branch,
+            directory=os.path.dirname(os.path.abspath(args.config)),
+        )
         # Every entry is filled on every command; the client sends what each call may carry.
         annotations = resolve_annotations(config, args.set, strict)
 
@@ -384,6 +398,7 @@ def main() -> None:
                 return
 
             cache = SanshainCache()
+            requires_hash = config.requires_hash()
 
             for req in config.requires:
                 service_name = req["serviceName"]
@@ -422,6 +437,7 @@ def main() -> None:
                             tag=tag,
                             fmt=fmt,
                             annotations=annotations,
+                            requires_hash=requires_hash,
                         )
                     else:
                         ep = endpoints[0]
@@ -442,6 +458,7 @@ def main() -> None:
                             tag=tag,
                             fmt=fmt,
                             annotations=annotations,
+                            requires_hash=requires_hash,
                         )
 
                     if result.get("not_modified"):

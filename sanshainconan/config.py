@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -274,6 +275,40 @@ class SanshainConfig:
                     f"{context}: format {req['format']!r} with apiType {req.get('apiType') or 'openapi'!r} "
                     "is not supported; the only combination is apiType: asyncapi with format: openapi"
                 )
+
+    def requires_hash(self) -> str | None:
+        """The hash of the `requires` section, sent with every require so that
+        Sanshain Service 2.18.0 numbers this Consumer's require-set versions.
+
+        One line per endpoint: serviceName, apiType (lower case, grpc written
+        proto, openapi when unset), version as written, method (upper case for
+        openapi, as written otherwise) and path, joined by a tab and ended by a
+        newline. The lines are sorted by their UTF-8 bytes, a repeated line
+        counts once, and the hash is the SHA-256 of them as 64 lower-case hex
+        digits. None when the section has no endpoint.
+        """
+
+        def text(value: object) -> str:
+            return "" if value is None else str(value)
+
+        lines: set[bytes] = set()
+        for req in self.requires or []:
+            if not isinstance(req, dict) or not isinstance(req.get("endpoints"), list):
+                continue
+            api_type = text(req.get("apiType") or "openapi").lower()
+            api_type = "proto" if api_type == "grpc" else api_type
+            for endpoint in req["endpoints"]:
+                if not isinstance(endpoint, dict):
+                    continue
+                method = text(endpoint.get("method"))
+                if api_type == "openapi":
+                    method = method.upper()
+                fields = (text(req.get("serviceName")), api_type, text(req.get("version")), method)
+                line = "\t".join((*fields, text(endpoint.get("path")))) + "\n"
+                lines.add(line.encode("utf-8"))
+        if not lines:
+            return None
+        return hashlib.sha256(b"".join(sorted(lines))).hexdigest()
 
     def _validate_annotations(self) -> None:
         """Every entry has the strings scope (version or system), name and

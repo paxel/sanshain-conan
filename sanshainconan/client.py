@@ -63,6 +63,15 @@ ORIGIN_FIELDS = ("build_url", "change_url", "tickets", "note")
 ORIGIN_DROPPED_WARNING = (
     "Sanshain Service before 2.9.0 does not take the build's origin; providing without it"
 )
+# The branches of the origin, which a service before 2.18.0 refuses on their own.
+GIT_BRANCH_FIELDS = ("git_branch", "git_target_branch")
+GIT_BRANCH_DROPPED_WARNING = (
+    "Sanshain Service before 2.18.0 does not take the git branch; providing without it"
+)
+REQUIRES_HASH_DROPPED_WARNING = (
+    "Sanshain Service before 2.18.0 does not take the require-set hash; requiring without it"
+)
+REQUIRES_HASH_REFUSED = "unknown field `requires_hash`"
 ANNOTATIONS_DROPPED_WARNING = "Sanshain Service before 2.13.0 does not take annotations; sending without them"
 # Matched exactly: the refusal of a 2.9-2.12 service lists every field it
 # knows after "expected one of", so a bare field name is not enough.
@@ -100,26 +109,92 @@ def _runner_change_url(env: Mapping[str, str]) -> str | None:
     return _first(env.get("CHANGE_URL"))
 
 
+def _runner_branch(env: Mapping[str, str]) -> str | None:
+    """The source branch the runner names: GitHub's GITHUB_HEAD_REF on a pull
+    request, else GITHUB_REF_NAME; GitLab's CI_MERGE_REQUEST_SOURCE_BRANCH_NAME,
+    else CI_COMMIT_REF_NAME; Jenkins' CHANGE_BRANCH, else BRANCH_NAME."""
+    return _first(
+        env.get("GITHUB_HEAD_REF"),
+        env.get("GITHUB_REF_NAME"),
+        env.get("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"),
+        env.get("CI_COMMIT_REF_NAME"),
+        env.get("CHANGE_BRANCH"),
+        env.get("BRANCH_NAME"),
+    )
+
+
+def _first_line(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.readline().strip()
+
+
+def git_head(directory: str | os.PathLike[str]) -> str | None:
+    """The branch git has checked out for a directory, read from the `HEAD`
+    file of its repository: the last resort for the source branch of a provide.
+
+    The directory or its closest parent that holds `.git` is the work tree; a
+    `.git` file (a linked work tree, a submodule) names the git directory in
+    its `gitdir:` line, relative to the work tree. No git process runs. A
+    detached HEAD, a directory outside a repository or a file that cannot be
+    read give None, without a warning.
+    """
+    try:
+        current = os.path.abspath(directory)
+        while True:
+            dot_git = os.path.join(current, ".git")
+            if os.path.isdir(dot_git):
+                git_dir = dot_git
+                break
+            if os.path.isfile(dot_git):
+                line = _first_line(dot_git)
+                if not line.startswith("gitdir:"):
+                    return None
+                git_dir = os.path.join(current, line[len("gitdir:") :].strip())
+                break
+            parent = os.path.dirname(current)
+            if parent == current:
+                return None
+            current = parent
+        head = _first_line(os.path.join(git_dir, "HEAD"))
+    except (OSError, ValueError):
+        # Unreadable, not UTF-8 (a ValueError), or a path the system refuses.
+        return None
+    prefix = "ref: refs/heads/"
+    return _first(head[len(prefix) :]) if head.startswith(prefix) else None
+
+
 def resolve_origin(
     build_url: str | None = None,
     change_url: str | None = None,
     tickets: str | None = None,
     note: str | None = None,
     env: Mapping[str, str] | None = None,
+    branch: str | None = None,
+    directory: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """What the pipeline knows about why a provide runs, as payload fields.
 
     An explicit value first, then SANSHAIN_BUILD_URL / SANSHAIN_CHANGE_URL /
-    SANSHAIN_TICKETS / SANSHAIN_NOTE, and for the build and change URL the
-    runner's own variables on GitHub Actions, GitLab CI and Jenkins. Tickets
-    and the note are human intent and never come from the runner. Nothing is
-    read from git. Only known fields are present: the server refuses nulls.
+    SANSHAIN_TICKETS / SANSHAIN_NOTE / SANSHAIN_BRANCH, and for the build and
+    change URL and the branch the runner's own variables on GitHub Actions,
+    GitLab CI and Jenkins. Tickets and the note are human intent and never
+    come from the runner. Git is read only for the source branch, as the last
+    resort, from the `HEAD` file of the repository `directory` belongs to
+    (none is read without a `directory`); the target branch of a pull or
+    merge request comes from the runner alone. Only known fields are present:
+    the server refuses nulls.
     """
     env = os.environ if env is None else env
     origin: dict[str, Any] = {}
     build = _first(build_url, env.get("SANSHAIN_BUILD_URL"), _runner_build_url(env))
     change = _first(change_url, env.get("SANSHAIN_CHANGE_URL"), _runner_change_url(env))
     text = _first(note, env.get("SANSHAIN_NOTE"))
+    source = _first(branch, env.get("SANSHAIN_BRANCH"), _runner_branch(env))
+    if source is None and directory is not None:
+        source = git_head(directory)
+    target = _first(
+        env.get("GITHUB_BASE_REF"), env.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME"), env.get("CHANGE_TARGET")
+    )
     ids: list[str] = []
     for raw in (_first(tickets, env.get("SANSHAIN_TICKETS")) or "").split(","):
         ticket = raw.strip()
@@ -133,6 +208,10 @@ def resolve_origin(
         origin["tickets"] = ids
     if text:
         origin["note"] = text
+    if source:
+        origin["git_branch"] = source
+    if target:
+        origin["git_target_branch"] = target
     return origin
 
 
@@ -273,6 +352,8 @@ class SanshainClient:
         self.verify = not insecure
         # Set once the service refused annotations: later calls send none.
         self.annotations_refused = False
+        # Set once the service refused the require-set hash: later requires send none.
+        self.requires_hash_refused = False
 
     def get_server_version(self) -> str | None:
         """Return the server's own build version string, or None if unreachable."""
@@ -413,6 +494,17 @@ class SanshainClient:
             print(f"⚠ {ANNOTATIONS_DROPPED_WARNING}", file=sys.stderr)
         return True
 
+    def _refused_requires_hash(self, response: requests.Response, sent: object, status: int) -> bool:
+        """Whether a require that sent the require-set hash was refused by a
+        service before 2.18.0 naming it, with the given status. From then on
+        this client sends none; the first refusal prints the warning."""
+        if not sent or response.status_code != status or REQUIRES_HASH_REFUSED not in (response.text or ""):
+            return False
+        if not self.requires_hash_refused:
+            self.requires_hash_refused = True
+            print(f"⚠ {REQUIRES_HASH_DROPPED_WARNING}", file=sys.stderr)
+        return True
+
     @staticmethod
     def _apply_stream(payload: dict[str, Any], trunk: bool, tag: str | None) -> dict[str, Any]:
         # Absent fields rather than false/null: the server defaults them and
@@ -520,21 +612,29 @@ class SanshainClient:
 
         response = post(payload)
         # An older service refuses a field it does not know by name, one field
-        # per answer: annotations before 2.13.0, the origin before 2.9.0. The
-        # provide must not fail for a fact the service cannot store, so it is
-        # repeated without that field; a 2.8 service refuses both, in either
-        # order. Annotations first: the refusal of a 2.9-2.12 service lists
-        # the origin fields among those it expects.
-        for _ in range(2):
+        # per answer: annotations before 2.13.0, the origin before 2.9.0, the
+        # git branches before 2.18.0. The provide must not fail for a fact the
+        # service cannot store, so it is repeated without that field; an older
+        # service refuses several, in any order. Annotations first: the
+        # refusal of a 2.9-2.12 service lists the origin fields among those it
+        # expects. The branches are part of the origin and go with it.
+        for _ in range(3):
             if response.status_code != 422:
                 break
+            refusal = response.text or ""
             if self._refused_annotations(response, payload.get("annotations"), 422):
                 payload = {k: v for k, v in payload.items() if k != "annotations"}
+            elif any(f in payload for f in GIT_BRANCH_FIELDS) and any(
+                f"unknown field `{f}`" in refusal for f in GIT_BRANCH_FIELDS
+            ):
+                print(f"⚠ {GIT_BRANCH_DROPPED_WARNING}", file=sys.stderr)
+                payload = {k: v for k, v in payload.items() if k not in GIT_BRANCH_FIELDS}
             elif any(f in payload for f in ORIGIN_FIELDS) and any(
-                f"unknown field `{f}`" in (response.text or "") for f in ORIGIN_FIELDS
+                f"unknown field `{f}`" in refusal for f in ORIGIN_FIELDS
             ):
                 print(f"⚠ {ORIGIN_DROPPED_WARNING}", file=sys.stderr)
-                payload = {k: v for k, v in payload.items() if k not in ORIGIN_FIELDS}
+                dropped = ORIGIN_FIELDS + GIT_BRANCH_FIELDS
+                payload = {k: v for k, v in payload.items() if k not in dropped}
             else:
                 break
             response = post(payload)
@@ -607,7 +707,11 @@ class SanshainClient:
         tag: str | None = None,
         fmt: str | None = None,
         annotations: _Annotations | None = None,
+        requires_hash: str | None = None,
     ) -> dict[str, Any]:
+        """`requires_hash` is the hash of the Consumer's `requires` section
+        (SanshainConfig.requires_hash); None, or a service that refused it
+        before, sends none."""
         # The bundle endpoint reads the stream from the body — its handler has
         # no query extractor, so query parameters would be silently dropped and
         # a trunk build would record no trunk pins.
@@ -625,6 +729,8 @@ class SanshainClient:
         )
         # The requiring Consumer's annotations, system scope only.
         self._with_annotations(payload, annotations, provide=False)
+        if requires_hash and not self.requires_hash_refused:
+            payload["requires_hash"] = requires_hash
         headers = self.headers.copy()
         headers["Accept-Encoding"] = "gzip"
         if etag:
@@ -641,9 +747,15 @@ class SanshainClient:
             )
 
         response = post(payload)
-        # A service before 2.13.0 refuses the annotations field by name (422).
-        if self._refused_annotations(response, payload.get("annotations"), 422):
-            payload = {k: v for k, v in payload.items() if k != "annotations"}
+        # A service before 2.13.0 refuses the annotations field by name (422),
+        # one before 2.18.0 the require-set hash; one field per answer.
+        for _ in range(2):
+            if self._refused_annotations(response, payload.get("annotations"), 422):
+                payload = {k: v for k, v in payload.items() if k != "annotations"}
+            elif self._refused_requires_hash(response, payload.get("requires_hash"), 422):
+                payload = {k: v for k, v in payload.items() if k != "requires_hash"}
+            else:
+                break
             response = post(payload)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
@@ -660,7 +772,11 @@ class SanshainClient:
         tag: str | None = None,
         fmt: str | None = None,
         annotations: _Annotations | None = None,
+        requires_hash: str | None = None,
     ) -> dict[str, Any]:
+        """`requires_hash` is the hash of the Consumer's `requires` section
+        (SanshainConfig.requires_hash); None, or a service that refused it
+        before, sends none."""
         # Unlike the bundle, the single-endpoint require reads its stream from
         # the query string — and its annotations, as a JSON array.
         params = self._apply_stream(
@@ -679,6 +795,8 @@ class SanshainClient:
         sent = self._annotations_to_send(annotations, provide=False)
         if sent:
             params["annotations"] = json.dumps(sent, separators=(",", ":"), ensure_ascii=False)
+        if requires_hash and not self.requires_hash_refused:
+            params["requires_hash"] = requires_hash
         headers = self.headers.copy()
         headers["Accept-Encoding"] = "gzip"
         if etag:
@@ -689,15 +807,22 @@ class SanshainClient:
         elif api_type == "proto" or api_type == "grpc":
             url = f"{self.url}/require/grpc"
 
-        response = requests.get(url, params=params, headers=headers, verify=self.verify, timeout=HTTP_TIMEOUT)
+        def get(query: dict[str, Any]) -> requests.Response:
+            return requests.get(url, params=query, headers=headers, verify=self.verify, timeout=HTTP_TIMEOUT)
+
+        response = get(params)
         # A service before 2.13.0 refuses the unknown annotations parameter
-        # with 400 — checked before the format refusal, since it lists format
-        # among the fields it expects.
-        if self._refused_annotations(response, sent, 400):
-            params = {k: v for k, v in params.items() if k != "annotations"}
-            response = requests.get(
-                url, params=params, headers=headers, verify=self.verify, timeout=HTTP_TIMEOUT
-            )
+        # with 400, one before 2.18.0 the require-set hash, one per answer —
+        # checked before the format refusal, since they list format among the
+        # fields they expect.
+        for _ in range(2):
+            if self._refused_annotations(response, params.get("annotations"), 400):
+                params = {k: v for k, v in params.items() if k != "annotations"}
+            elif self._refused_requires_hash(response, params.get("requires_hash"), 400):
+                params = {k: v for k, v in params.items() if k != "requires_hash"}
+            else:
+                break
+            response = get(params)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
     def push_catalog(

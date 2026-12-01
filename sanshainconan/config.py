@@ -161,6 +161,10 @@ class SanshainConfig:
         self.provide: Any = data.get("provide")
         self.provides: Any = data.get("provides", [])
         self.requires: Any = data.get("requires", [])
+        # The `requires` section with every scalar as the text written in the
+        # file (load_config sets it): what requires_hash reads, so that an
+        # unquoted `version: 1.10` hashes as 1.10, as in every Sanshain client.
+        self.requires_as_written: Any = None
 
         # Order: legacy-field rejections, then unknown fields (the cat; under
         # strict they fail here), then the remaining validation error — so a
@@ -285,14 +289,17 @@ class SanshainConfig:
         openapi, as written otherwise) and path, joined by a tab and ended by a
         newline. The lines are sorted by their UTF-8 bytes, a repeated line
         counts once, and the hash is the SHA-256 of them as 64 lower-case hex
-        digits. None when the section has no endpoint.
+        digits. None when the section has no endpoint. The fields are taken as
+        written in sanshain.yaml (requires_as_written) when the config was
+        loaded from a file.
         """
 
         def text(value: object) -> str:
             return "" if value is None else str(value)
 
         lines: set[bytes] = set()
-        for req in self.requires or []:
+        written = self.requires_as_written
+        for req in written if isinstance(written, list) else self.requires or []:
             if not isinstance(req, dict) or not isinstance(req.get("endpoints"), list):
                 continue
             api_type = text(req.get("apiType") or "openapi").lower()
@@ -345,7 +352,11 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
 
     try:
         with open(path, encoding="utf-8-sig") as f:  # UTF-8, BOM stripped
-            data = yaml.safe_load(f)
+            text = f.read()
+        data = yaml.safe_load(text)
+        # Every scalar as its text, for the require-set hash; parsed after the
+        # safe load, so a file that loads also loads here.
+        as_written = yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506 - BaseLoader builds strings, lists and dicts only
     except yaml.YAMLError as e:
         raise ConfigError(f"Failed to parse YAML: {e}") from e
     except OSError as e:
@@ -360,4 +371,7 @@ def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> Sans
         raise ConfigError(f"Config file is empty: {path}")
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must be a mapping of settings, such as sanshainUrl: <url>")
-    return SanshainConfig(data, best_effort)
+    config = SanshainConfig(data, best_effort)
+    if isinstance(as_written, dict):
+        config.requires_as_written = as_written.get("requires")
+    return config

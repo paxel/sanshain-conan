@@ -15,7 +15,7 @@ import yaml
 
 from sanshainconan.cli import main
 from sanshainconan.client import SanshainClient, SanshainError
-from sanshainconan.config import SanshainConfig
+from sanshainconan.config import SanshainConfig, load_config
 from sanshainconan.integration import Sanshain
 
 # The test vector every Sanshain client holds.
@@ -72,6 +72,25 @@ class TestRequiresHash(unittest.TestCase):
         self.assertNotEqual(
             hash_of(require("p", "v2", ("GET", "/a"))), hash_of(require("p", "2.0.0", ("GET", "/a")))
         )
+
+    def test_the_fields_as_written_in_the_file(self) -> None:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+
+        def loaded(version: str) -> str | None:
+            path = os.path.join(folder, "sanshain.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    "sanshainUrl: http://x\nrequires:\n  - serviceName: orders\n"
+                    f"    version: {version}\n    outputDirectory: gen\n"
+                    "    endpoints:\n      - method: GET\n        path: /orders\n"
+                )
+            return load_config(path).requires_hash()
+
+        line = "orders\topenapi\t1.10\tGET\t/orders\n"
+        self.assertEqual(loaded("1.10"), hashlib.sha256(line.encode("utf-8")).hexdigest())
+        self.assertEqual(loaded("1.10"), loaded('"1.10"'))
+        self.assertNotEqual(loaded("1.10"), loaded("1.1"))
 
     def test_sorted_by_utf8_bytes(self) -> None:
         # U+FFFD sorts before U+10000 in UTF-16 units but after it in UTF-8 bytes.

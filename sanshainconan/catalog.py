@@ -16,6 +16,7 @@ def run_catalog(
     info: Callable[[str], object],
     warn: Callable[[str], object],
     annotations: Sequence[Mapping[str, Any]] | None = None,
+    tag: str | None = None,
 ) -> None:
     """Push the file named by `catalogInfo` for this build's stream, with the
     filled annotations (the client sends only the system ones).
@@ -45,7 +46,7 @@ def run_catalog(
 
     response = (
         client.push_catalog(
-            config.service_name, content, trunk=trunk, file_label=path, annotations=annotations
+            config.service_name, content, trunk=trunk, file_label=path, annotations=annotations, tag=tag
         )
         or {}
     )

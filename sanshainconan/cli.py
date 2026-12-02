@@ -194,7 +194,7 @@ def main() -> None:
         if args.command == "catalog":
             config_dir = os.path.dirname(os.path.abspath(args.config))
             try:
-                run_catalog(config, client, config_dir, trunk, print, print, annotations=annotations)
+                run_catalog(config, client, config_dir, trunk, print, print, annotations=annotations, tag=tag)
             except ConfigError as e:
                 print(e)
                 sys.exit(1)

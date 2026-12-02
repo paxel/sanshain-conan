@@ -76,6 +76,11 @@ ANNOTATIONS_DROPPED_WARNING = "Sanshain Service before 2.13.0 does not take anno
 # Matched exactly: the refusal of a 2.9-2.12 service lists every field it
 # knows after "expected one of", so a bare field name is not enough.
 ANNOTATIONS_REFUSED = "unknown field `annotations`"
+CATALOG_TAG_DROPPED_WARNING = (
+    "Sanshain Service before 2.20.0 does not take the catalog tag; pushed without it"
+)
+# A service before 2.20.0 names the catalog push's Sanshain tag as an unknown field.
+CATALOG_TAG_REFUSED = "unknown field `tag`"
 # The text of the service's 403 when the caller lacks the releaser role.
 RELEASER_REFUSAL = "requires the 'releaser' role"
 
@@ -832,11 +837,14 @@ class SanshainClient:
         trunk: bool = False,
         file_label: str = "catalogInfo",
         annotations: _Annotations | None = None,
+        tag: str | None = None,
     ) -> dict[str, Any]:
         """Record the system's periphery from its Backstage catalog-info.yaml (PUT /catalog/<system>).
 
-        Carries `trunk: true` only for a trunk build and never a tag: the
-        endpoint answers 422 to unknown fields. Needs Sanshain Service 2.4.0;
+        Carries `trunk: true` only for a trunk build, and the build's Sanshain
+        tag for a tagged one (Sanshain Service 2.20.0 keeps the push in that
+        sanshain-branch; an older service answers 422 to the field, and gets
+        the push again without it, with a warning). Needs Sanshain Service 2.4.0;
         the system's annotations (system scope only) need 2.13.0, and an older
         service gets the push without them.
 
@@ -846,6 +854,8 @@ class SanshainClient:
         payload: dict[str, Any] = {"catalog_info_yaml": catalog_info_yaml}
         if trunk:
             payload["trunk"] = True
+        elif tag:
+            payload["tag"] = tag
         self._with_annotations(payload, annotations, provide=False)
 
         def put(body: dict[str, Any]) -> requests.Response:
@@ -858,8 +868,20 @@ class SanshainClient:
             )
 
         response = put(payload)
-        if self._refused_annotations(response, payload.get("annotations"), 422):
-            payload = {k: v for k, v in payload.items() if k != "annotations"}
+        # One refused field per answer: the tag (before 2.20.0), the annotations (before 2.13.0).
+        for _ in range(2):
+            if self._refused_annotations(response, payload.get("annotations"), 422):
+                payload = {k: v for k, v in payload.items() if k != "annotations"}
+            elif (
+                "tag" in payload
+                and response.status_code == 422
+                and CATALOG_TAG_REFUSED in (response.text or "")
+            ):
+                # A plain log line, as for annotations: strict mode does not fail on it.
+                print(f"⚠ {CATALOG_TAG_DROPPED_WARNING}", file=sys.stderr)
+                payload = {k: v for k, v in payload.items() if k != "tag"}
+            else:
+                break
             response = put(payload)
         warnings = self._report_warnings(response)
         try:

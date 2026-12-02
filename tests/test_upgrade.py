@@ -136,3 +136,122 @@ class TestRequireNotesUpgrades(unittest.TestCase):
         self.assertEqual(client.take_upgrades(), [UpgradeProposal("orders", "1.0.0", "1.5.0")])
         self.assertEqual(client.take_upgrades(), [])
         self.assertEqual(warnings, [])
+
+
+class TestYamlMoveEdges(unittest.TestCase):
+    def test_a_file_without_requires_has_nothing_to_move(self) -> None:
+        with self.assertRaisesRegex(ValueError, "require 1"):
+            apply_yaml_moves("serviceName: shop\n", [YamlMove(0, "1.1.0")])
+
+    def test_keys_after_requires_and_lookalike_keys_are_left_alone(self) -> None:
+        text = (
+            "requires:\n  - serviceName: a\n    apiversion: x\n    version 1\n    myversion: 9\n"
+            "    version: 1.0.0\n    endpoints:\n      - { method: GET, path: /orders/old }\n"
+            "      - { method: GET, path: /orders }\nstrict: true\n"
+        )
+        moved = apply_yaml_moves(text, [YamlMove(0, "1.1.0", [replacement("GET", "/orders", "PUT", "/v2")])])
+        self.assertIn("    version: 1.1.0\n", moved)
+        self.assertIn("myversion: 9", moved)
+        self.assertIn("{ method: GET, path: /orders/old }", moved)
+        self.assertIn("{ method: PUT, path: /v2 }", moved)
+        self.assertTrue(moved.endswith("strict: true\n"))
+
+    def test_a_replaced_method_far_from_its_path_is_refused(self) -> None:
+        text = "requires:\n  - serviceName: a\n    version: 1.0.0\n    endpoints:\n      - path: /x\n"
+        with self.assertRaisesRegex(ValueError, "method GET next to path"):
+            apply_yaml_moves(text, [YamlMove(0, "1.1.0", [replacement("GET", "/x", "POST", "/y")])])
+
+
+class TestUpgradePlanFailures(unittest.TestCase):
+    @mock.patch("requests.post")
+    def test_a_failed_or_unreadable_plan_is_an_error(self, mock_post: mock.MagicMock) -> None:
+        from sanshainconan.client import SanshainError
+
+        client = SanshainClient("http://x")
+        mock_post.return_value = response(500)
+        with self.assertRaisesRegex(SanshainError, "status 500"):
+            client.upgrade_plan([])
+        broken = response(200)
+        broken.json.side_effect = ValueError("no json")
+        mock_post.return_value = broken
+        with self.assertRaisesRegex(SanshainError, "Could not read"):
+            client.upgrade_plan([])
+        mock_post.return_value = response(200, {"plan": "nope"})
+        with self.assertRaisesRegex(SanshainError, "Could not read"):
+            client.upgrade_plan([])
+
+
+class TestUpgradeOutput(unittest.TestCase):
+    def test_no_requires_and_nothing_to_move_change_nothing(self) -> None:
+        client = mock.Mock(**{"upgrade_plan.return_value": [{"upgrade": None}]})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            run_upgrade(client, [], "unused.yaml")
+            run_upgrade(client, [{"serviceName": "a", "version": "1.0.0"}], "unused.yaml")
+        self.assertIn("has no requires to move", out.getvalue())
+        self.assertIn("every require is on its newest compatible version", out.getvalue())
+
+    def test_replaced_endpoints_are_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sanshain.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(PINS)
+            plan = [
+                {
+                    "producername": "orders",
+                    "version": "1.0.0",
+                    "upgrade": "1.4.0",
+                    "replaced": [replacement("GET", "/v1/orders", "GET", "/v2/orders")],
+                }
+            ]
+            out = io.StringIO()
+            with redirect_stdout(out):
+                run_upgrade(
+                    mock.Mock(**{"upgrade_plan.return_value": plan}),
+                    [{"serviceName": "orders", "version": "1.0.0"}],
+                    path,
+                )
+            self.assertIn("  GET /v1/orders -> GET /v2/orders", out.getvalue())
+
+
+class TestCommandLine(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.config = os.path.join(self.dir.name, "sanshain.yaml")
+        with open(self.config, "w", encoding="utf-8") as f:
+            f.write(
+                "sanshainUrl: http://x\nserviceName: shop\nrequires:\n  - serviceName: orders\n"
+                "    version: 1.0.0\n    outputDirectory: gen\n"
+                "    endpoints: [{ method: GET, path: /orders }]\n"
+            )
+
+    def tearDown(self) -> None:
+        self.dir.cleanup()
+
+    def run_main(self, command: str, client: mock.Mock) -> str:
+        from sanshainconan.cli import main
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch("sanshainconan.cli.SanshainClient", return_value=client):
+                with mock.patch("sys.argv", ["sanshain-conan", "--config", self.config, command]):
+                    with redirect_stdout(out):
+                        main()
+        return out.getvalue()
+
+    def test_require_prints_the_notice_under_the_cat(self) -> None:
+        client = mock.Mock(
+            **{
+                "require.return_value": {"not_modified": True},
+                "take_upgrades.return_value": [UpgradeProposal("orders", "1.0.0", "1.5.0")],
+            }
+        )
+        out = self.run_main("require", client)
+        self.assertIn(ALERT_CAT, out)
+        self.assertIn("orders 1.0.0 -> 1.5.0 breaks none of your endpoints", out)
+
+    def test_upgrade_runs_the_plan(self) -> None:
+        client = mock.Mock(**{"upgrade_plan.return_value": [{"upgrade": None}]})
+        out = self.run_main("upgrade", client)
+        self.assertIn("every require is on its newest compatible version", out)
+        self.assertEqual(client.upgrade_plan.call_args[0][0][0]["producername"], "orders")

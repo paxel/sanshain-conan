@@ -116,6 +116,8 @@ def _replace_value(
     lines: list[str], first: int, last: int, key: str, value: str, old: str | None = None
 ) -> int:
     for i in range(first, last):
+        if _is_comment(lines[i]):
+            continue
         span = _value_span(lines[i], key, old)
         if span:
             lines[i] = lines[i][: span[0]] + value + lines[i][span[1] :]
@@ -124,15 +126,63 @@ def _replace_value(
     raise ValueError(f"{what} is not in require {lines[first].strip()}")
 
 
-def _replace_method_near(lines: list[str], first: int, last: int, at: int, method: str, value: str) -> None:
-    for i in (at, at - 1, at + 1, at - 2, at + 2):
-        if i < first or i >= last:
+def _is_comment(line: str) -> bool:
+    return line.lstrip().startswith("#")
+
+
+def _is_entry(line: str) -> bool:
+    return line.lstrip().startswith("-")
+
+
+def _endpoint_method(
+    lines: list[str], first: int, last: int, at: int, path_start: int
+) -> tuple[int, int, int] | None:
+    """The method of the endpoint whose path starts at `path_start` on line `at`: within the same
+    braces on a flow-style line, else within the same list entry."""
+    line = lines[at]
+    opening = line.rfind("{", 0, path_start)
+    if opening >= 0:
+        closing = line.find("}", path_start)
+        span = _value_span(line[opening : closing if closing >= 0 else len(line)], "method")
+        return (at, opening + span[0], opening + span[1]) if span else None
+    entry_start = next((j for j in range(at, first - 1, -1) if _is_entry(lines[j])), first)
+    entry_end = next((j for j in range(at + 1, last) if _is_entry(lines[j])), last)
+    for j in range(entry_start, entry_end):
+        if _is_comment(lines[j]):
             continue
-        span = _value_span(lines[i], "method")
-        if span and lines[i][span[0] : span[1]].upper() == method.upper():
-            lines[i] = lines[i][: span[0]] + value + lines[i][span[1] :]
-            return
-    raise ValueError(f"method {method} next to path is not in require {lines[first].strip()}")
+        span = _value_span(lines[j], "method")
+        if span:
+            return j, span[0], span[1]
+    return None
+
+
+def _replace_endpoint(lines: list[str], first: int, last: int, endpoint: Mapping[str, Any]) -> None:
+    """Move one required endpoint: the entry whose path and method both match, never another one."""
+    method, old_path = str(endpoint["method"]), str(endpoint["path"])
+    to = endpoint["replaced_by"]
+    new_method, new_path = str(to["method"]), str(to["path"])
+    for at in range(first, last):
+        if _is_comment(lines[at]):
+            continue
+        path = _value_span(lines[at], "path", old_path)
+        if not path:
+            continue
+        found = _endpoint_method(lines, first, last, at, path[0])
+        if not found or lines[found[0]][found[1] : found[2]].upper() != method.upper():
+            continue
+        change = method.upper() != new_method.upper()
+        later = found[0] > at or (found[0] == at and found[1] > path[0])
+
+        def put(line: int, start: int, end: int, value: str) -> None:
+            lines[line] = lines[line][:start] + value + lines[line][end:]
+
+        if change and later:
+            put(found[0], found[1], found[2], new_method)
+        put(at, path[0], path[1], new_path)
+        if change and not later:
+            put(found[0], found[1], found[2], new_method)
+        return
+    raise ValueError(f"{method} {old_path} is not in require {lines[first].strip()}")
 
 
 def apply_yaml_moves(text: str, moves: Sequence[YamlMove]) -> str:
@@ -146,8 +196,5 @@ def apply_yaml_moves(text: str, moves: Sequence[YamlMove]) -> str:
         first, last = items[move.index]
         _replace_value(lines, first, last, "version", move.version)
         for endpoint in move.endpoints:
-            to = endpoint["replaced_by"]
-            at = _replace_value(lines, first, last, "path", str(to["path"]), old=str(endpoint["path"]))
-            if str(endpoint["method"]).upper() != str(to["method"]).upper():
-                _replace_method_near(lines, first, last, at, str(endpoint["method"]), str(to["method"]))
+            _replace_endpoint(lines, first, last, endpoint)
     return newline.join(lines)

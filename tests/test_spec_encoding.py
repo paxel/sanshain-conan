@@ -51,7 +51,7 @@ class TestSpecEncoding(unittest.TestCase):
         )
         with mock.patch.dict(os.environ, {}, clear=True):
             sanshain = Sanshain(conanfile)
-        sanshain.client = mock.Mock()
+        sanshain.client = mock.Mock(**{"take_upgrades.return_value": []})
         sanshain.client.provide.return_value = {}
         sanshain.provide()
         return sanshain.client.provide.call_args[0][1]

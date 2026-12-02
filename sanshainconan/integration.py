@@ -337,3 +337,10 @@ class Sanshain:
                 if not self.config.best_effort:
                     raise
                 self.conanfile.output.warning("Sanshain: Continuing (best effort)")
+        # Information, not a warning: a strict build does not fail on it (sancon-1012).
+        upgrades = self.client.take_upgrades()
+        if upgrades:
+            for line in ALERT_CAT.splitlines():
+                self.conanfile.output.info(line)
+            for upgrade in upgrades:
+                self.conanfile.output.info(upgrade.notice())

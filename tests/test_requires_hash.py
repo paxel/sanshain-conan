@@ -247,7 +247,7 @@ class TestCommandAndHelperSendTheHash(unittest.TestCase):
         )
         with mock.patch.dict(os.environ, {}, clear=True):
             helper = Sanshain(conanfile)
-        helper.client = mock.Mock()
+        helper.client = mock.Mock(**{"take_upgrades.return_value": []})
         helper.client.require.return_value = helper.client.require_bundle.return_value = self.result
         helper.require()
         self.assertEqual(helper.client.require.call_args[1]["requires_hash"], self.expected)

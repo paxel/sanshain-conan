@@ -59,7 +59,7 @@ class TestYamlMoves(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "require 3"):
             apply_yaml_moves(crlf, [YamlMove(2, "1.1.0")])
-        with self.assertRaisesRegex(ValueError, "path /nope"):
+        with self.assertRaisesRegex(ValueError, "GET /nope is not in require"):
             apply_yaml_moves(crlf, [YamlMove(0, "1.1.0", [replacement("GET", "/nope", "GET", "/new")])])
 
     def test_pins_that_stay_are_skipped_and_the_notice_names_the_command(self) -> None:
@@ -158,7 +158,7 @@ class TestYamlMoveEdges(unittest.TestCase):
 
     def test_a_replaced_method_far_from_its_path_is_refused(self) -> None:
         text = "requires:\n  - serviceName: a\n    version: 1.0.0\n    endpoints:\n      - path: /x\n"
-        with self.assertRaisesRegex(ValueError, "method GET next to path"):
+        with self.assertRaisesRegex(ValueError, "GET /x is not in require"):
             apply_yaml_moves(text, [YamlMove(0, "1.1.0", [replacement("GET", "/x", "POST", "/y")])])
 
 
@@ -255,3 +255,88 @@ class TestCommandLine(unittest.TestCase):
         out = self.run_main("upgrade", client)
         self.assertIn("every require is on its newest compatible version", out)
         self.assertEqual(client.upgrade_plan.call_args[0][0][0]["producername"], "orders")
+
+
+class TestEndpointMatching(unittest.TestCase):
+    def test_the_endpoint_is_picked_by_method_and_path_and_comments_are_skipped(self) -> None:
+        text = (
+            "requires:\n  - serviceName: a\n    # version: 0.0.1\n    version: 1.0.0\n    endpoints:\n"
+            "      - method: GET\n        path: /orders\n      - method: POST\n        # path: /orders\n"
+            "        path: /orders\n      - { method: GET, path: /x }\n      - { path: /x, method: PUT }\n"
+        )
+        moved = apply_yaml_moves(
+            text,
+            [
+                YamlMove(
+                    0,
+                    "1.1.0",
+                    [
+                        replacement("POST", "/orders", "PUT", "/v2/orders"),
+                        replacement("PUT", "/x", "PATCH", "/y"),
+                    ],
+                )
+            ],
+        )
+        self.assertEqual(
+            moved,
+            text.replace("    version: 1.0.0", "    version: 1.1.0")
+            .replace(
+                "      - method: POST\n        # path: /orders\n        path: /orders\n",
+                "      - method: PUT\n        # path: /orders\n        path: /v2/orders\n",
+            )
+            .replace("{ path: /x, method: PUT }", "{ path: /y, method: PATCH }"),
+        )
+        with self.assertRaisesRegex(ValueError, "DELETE /orders is not in require"):
+            apply_yaml_moves(text, [YamlMove(0, "1.1.0", [replacement("DELETE", "/orders", "GET", "/z")])])
+        for opened in ("    endpoints: [{ path: /x }]\n", "    endpoints: [{ path: /x\n"):
+            flow = "requires:\n  - serviceName: a\n    version: 1.0.0\n" + opened
+            with self.assertRaises(ValueError):
+                apply_yaml_moves(flow, [YamlMove(0, "1.1.0", [replacement("GET", "/x", "GET", "/y")])])
+
+
+class TestHelper(unittest.TestCase):
+    def test_the_helper_sends_the_tag_and_prints_the_notice(self) -> None:
+        from sanshainconan.integration import Sanshain
+
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, "sanshain.yaml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "sanshainUrl: http://x\nserviceName: shop\ncatalogInfo: catalog-info.yaml\nrequires:\n"
+                    "  - serviceName: orders\n    version: 1.0.0\n    outputDirectory: gen\n"
+                    "    endpoints: [{ method: GET, path: /orders }]\n"
+                )
+            with open(os.path.join(directory, "catalog-info.yaml"), "w", encoding="utf-8") as f:
+                f.write("kind: Component\nmetadata:\n  name: shop\n")
+            conanfile = mock.Mock()
+            conanfile.recipe_folder = directory
+            conanfile.source_folder = directory
+            conanfile.export_sources_folder = directory
+            with mock.patch.dict(os.environ, {"SANSHAIN_TAG": "release-1"}, clear=True):
+                helper = Sanshain(conanfile)
+                helper.client = mock.Mock(
+                    **{
+                        "require.return_value": {"not_modified": False, "body": b"x"},
+                        "push_catalog.return_value": {"recorded": True},
+                        "take_upgrades.return_value": [UpgradeProposal("orders", "1.0.0", "1.5.0")],
+                    }
+                )
+                helper.require()
+                helper.catalog()
+            self.assertEqual(helper.client.push_catalog.call_args[1]["tag"], "release-1")
+            printed = [str(c.args[0]) for c in conanfile.output.info.call_args_list]
+            self.assertIn("( o.o )  !  upgrade available", printed)
+            self.assertTrue(any("orders 1.0.0 -> 1.5.0" in line for line in printed), printed)
+
+
+class TestRewriterLeftovers(unittest.TestCase):
+    def test_an_item_without_a_version_and_empty_values_are_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "version is not in require"):
+            apply_yaml_moves("requires:\n  - serviceName: a\n    version:\n", [YamlMove(0, "1.1.0")])
+
+    def test_a_commented_method_in_an_entry_is_not_the_method(self) -> None:
+        text = (
+            "requires:\n  - serviceName: a\n    version: 1.0.0\n    endpoints:\n"
+            "      - path: /x\n        # method: POST\n        method: GET\n"
+        )
+        moved = apply_yaml_moves(text, [YamlMove(0, "1.1.0", [replacement("GET", "/x", "PUT", "/y")])])
+        self.assertIn("      - path: /y\n        # method: POST\n        method: PUT\n", moved)

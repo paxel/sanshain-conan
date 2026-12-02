@@ -36,6 +36,7 @@ from .client import (
     stream_declared,
 )
 from .config import ConfigError, load_config, puzzled_cat
+from .upgrade import ALERT_CAT
 
 _T = TypeVar("_T")
 
@@ -244,6 +245,7 @@ class Sanshain:
                 output.info,
                 output.warning,
                 annotations=self.annotations,
+                tag=self.tag,
             )
         except SanshainError as e:
             if not self.config.best_effort:

@@ -71,7 +71,7 @@ class TestCliProvide(unittest.TestCase):
         return out.getvalue()
 
     def test_provide_defaults_to_snapshot(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.return_value = {"version": "1.2.0", "stability": "snapshot", "changes": {}}
 
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -83,7 +83,7 @@ class TestCliProvide(unittest.TestCase):
         self.assertIn("Provided 1.2.0 (snapshot)", out)
 
     def test_provide_ga_flag_wins_over_default(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.return_value = {"version": "1.2.0", "stability": "ga", "changes": {}}
 
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -93,7 +93,7 @@ class TestCliProvide(unittest.TestCase):
         self.assertEqual(args[2], "ga")
 
     def test_provide_env_switch_sets_ga(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.return_value = {"version": "1.2.0", "stability": "ga", "changes": {}}
 
         with mock.patch.dict(os.environ, {"SANSHAIN_GA": "true"}, clear=True):
@@ -103,7 +103,7 @@ class TestCliProvide(unittest.TestCase):
         self.assertEqual(args[2], "ga")
 
     def test_provide_409_surfaces_proposed_version_and_exits(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.side_effect = VersionConflictError("GA 1.2.0 is immutable", "1.3.0")
 
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -148,7 +148,7 @@ class TestCliRequire(unittest.TestCase):
         shutil.rmtree(self.test_dir)
 
     def test_require_passes_pinned_version(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.require.return_value = {
             "not_modified": False,
             "content": "openapi: 3.0.0",

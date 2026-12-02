@@ -42,7 +42,7 @@ class TestGrpcRequire(unittest.TestCase):
                 },
                 f,
             )
-        self.client = mock.Mock()
+        self.client = mock.Mock(**{"take_upgrades.return_value": []})
         self.client.require.return_value = {
             "not_modified": False,
             "content": PROTO.decode(),

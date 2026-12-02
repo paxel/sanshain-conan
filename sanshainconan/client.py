@@ -10,6 +10,7 @@ import requests
 import yaml
 
 from .config import env_flag
+from .upgrade import UpgradeProposal
 
 HTTP_TIMEOUT = 30
 WARNING_HEADER = "Sanshain-Warning"
@@ -359,6 +360,44 @@ class SanshainClient:
         self.annotations_refused = False
         # Set once the service refused the require-set hash: later requires send none.
         self.requires_hash_refused = False
+        # X-Sanshain-Upgrade proposals of requires since the last take_upgrades (sancon-1012).
+        self.upgrades: list[UpgradeProposal] = []
+
+    def _note_upgrade(self, response: requests.Response, producer: str, version: str) -> None:
+        """Keep a require answer's X-Sanshain-Upgrade. Information, never a warning."""
+        upgrade = (response.headers.get("X-Sanshain-Upgrade") or "").strip()
+        if upgrade:
+            self.upgrades.append(UpgradeProposal(producer, version, upgrade))
+
+    def take_upgrades(self) -> list[UpgradeProposal]:
+        """The upgrade proposals received since the last call."""
+        taken, self.upgrades = self.upgrades, []
+        return taken
+
+    def upgrade_plan(self, requires: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]] | None:
+        """Sanshain Service 2.20.0's upgrade plan: per require the newest version none of its
+        endpoints breaks in, and the replacements to follow. Records nothing. None when the
+        service has no upgrade plan."""
+        response = requests.post(
+            f"{self.url}/upgrade-plan",
+            json={"requires": list(requires)},
+            headers=self.headers,
+            verify=self.verify,
+            timeout=HTTP_TIMEOUT,
+        )
+        if response.status_code == 404:
+            return None
+        self._report_warnings(response)
+        if response.status_code != 200:
+            raise SanshainError(f"Upgrade plan failed with status {response.status_code}: {response.text}")
+        try:
+            body = response.json()
+        except (ValueError, RecursionError) as e:
+            raise SanshainError(f"Could not read the upgrade plan: {e}") from e
+        plan = body.get("plan") if isinstance(body, dict) else None
+        if not isinstance(plan, list):
+            raise SanshainError("Could not read the upgrade plan")
+        return [p for p in plan if isinstance(p, dict)]
 
     def get_server_version(self) -> str | None:
         """Return the server's own build version string, or None if unreachable."""
@@ -762,6 +801,7 @@ class SanshainClient:
             else:
                 break
             response = post(payload)
+        self._note_upgrade(response, producer_name, version)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
     def require(
@@ -828,6 +868,7 @@ class SanshainClient:
             else:
                 break
             response = get(params)
+        self._note_upgrade(response, producer_name, version)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
     def push_catalog(

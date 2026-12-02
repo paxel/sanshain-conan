@@ -65,7 +65,7 @@ class TestCliRequireCache(unittest.TestCase):
                 return {"not_modified": True, "content": None, "etag": None}
             return {"not_modified": False, "content": "paths: {}", "body": b"paths: {}", "etag": '"e1"'}
 
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.require.side_effect = require
         out = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True):

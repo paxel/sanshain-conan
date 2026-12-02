@@ -1,7 +1,7 @@
 import argparse
 import os
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from .annotations import fill_annotations, parse_set
@@ -18,6 +18,7 @@ from .client import (
     stream_declared,
 )
 from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat
+from .upgrade import ALERT_CAT, apply_yaml_moves, yaml_moves
 
 
 def format_version_conflict(error: VersionConflictError, spec_file: str, api_type: str | None) -> str:
@@ -130,6 +131,11 @@ def main() -> None:
 
     subparsers.add_parser("provide", help="Upload local spec to Sanshain")
     subparsers.add_parser("require", help="Download required specs from Sanshain")
+    subparsers.add_parser(
+        "upgrade",
+        help="Move the pinned versions in sanshain.yaml to the newest compatible ones; "
+        "never commits (needs Service 2.20.0)",
+    )
     subparsers.add_parser(
         "catalog",
         help="Push the catalogInfo file (Backstage catalog-info.yaml) to Sanshain (needs Service 2.4.0)",
@@ -483,6 +489,16 @@ def main() -> None:
                         sys.exit(1)
                     print("Continuing (best effort)")
 
+            # Information, not a warning: a strict build does not fail on it.
+            upgrades = client.take_upgrades()
+            if upgrades:
+                print(ALERT_CAT)
+                for upgrade in upgrades:
+                    print(upgrade.notice())
+
+        elif args.command == "upgrade":
+            run_upgrade(client, config.requires or [], args.config)
+
     except StrictError as e:
         # Strict beats best-effort: the failed call first, then the strict failure.
         if e.error is not None:
@@ -494,6 +510,44 @@ def main() -> None:
         if loaded is None or not loaded.best_effort:
             sys.exit(1)
         print("Continuing (best effort)")
+
+
+def run_upgrade(client: SanshainClient, requires: Sequence[Mapping[str, Any]], config_path: str) -> None:
+    """Ask the upgrade plan for every require and move sanshain.yaml as text (sancon-1012).
+    Never commits."""
+    if not requires:
+        print("Sanshain: sanshain.yaml has no requires to move.")
+        return
+    plan = client.upgrade_plan(
+        [
+            {
+                "producername": req["serviceName"],
+                "api_type": "proto" if req.get("apiType") == "grpc" else (req.get("apiType") or "openapi"),
+                "version": req["version"],
+                "endpoints": [{"method": e["method"], "path": e["path"]} for e in req.get("endpoints") or []],
+            }
+            for req in requires
+        ]
+    )
+    if plan is None:
+        print("⚠ Sanshain has no upgrade plan (needs 2.20.0); sanshain.yaml unchanged", file=sys.stderr)
+        return
+    moves = yaml_moves(plan)
+    if not moves:
+        print("Sanshain: every require is on its newest compatible version.")
+        return
+    with open(config_path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    with open(config_path, "w", encoding="utf-8", newline="") as f:
+        f.write(apply_yaml_moves(text, moves))
+    print(ALERT_CAT)
+    for move in moves:
+        planned = plan[move.index]
+        print(f"{planned.get('producername')} {planned.get('version')} -> {move.version}")
+        for e in move.endpoints:
+            to = e["replaced_by"]
+            print(f"  {e['method']} {e['path']} -> {to['method']} {to['path']}")
+    print(f"Sanshain: {config_path} changed; review the diff and commit it.")
 
 
 if __name__ == "__main__":

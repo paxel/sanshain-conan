@@ -228,7 +228,7 @@ class TestCommandAndHelperSendTheHash(unittest.TestCase):
         self.result = {"not_modified": False, "content": "x", "body": b"x", "etag": None}
 
     def test_the_command(self) -> None:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.require.return_value = client.require_bundle.return_value = self.result
         with mock.patch.dict(os.environ, {}, clear=True):
             with mock.patch("sanshainconan.cli.SanshainClient", return_value=client):

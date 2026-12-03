@@ -10,6 +10,7 @@ import requests
 import yaml
 
 from .config import env_flag
+from .upgrade import UpgradeProposal
 
 HTTP_TIMEOUT = 30
 WARNING_HEADER = "Sanshain-Warning"
@@ -76,6 +77,11 @@ ANNOTATIONS_DROPPED_WARNING = "Sanshain Service before 2.13.0 does not take anno
 # Matched exactly: the refusal of a 2.9-2.12 service lists every field it
 # knows after "expected one of", so a bare field name is not enough.
 ANNOTATIONS_REFUSED = "unknown field `annotations`"
+CATALOG_TAG_DROPPED_WARNING = (
+    "Sanshain Service before 2.20.0 does not take the catalog tag; pushed without it"
+)
+# A service before 2.20.0 names the catalog push's Sanshain tag as an unknown field.
+CATALOG_TAG_REFUSED = "unknown field `tag`"
 # The text of the service's 403 when the caller lacks the releaser role.
 RELEASER_REFUSAL = "requires the 'releaser' role"
 
@@ -354,6 +360,44 @@ class SanshainClient:
         self.annotations_refused = False
         # Set once the service refused the require-set hash: later requires send none.
         self.requires_hash_refused = False
+        # X-Sanshain-Upgrade proposals of requires since the last take_upgrades (sancon-1012).
+        self.upgrades: list[UpgradeProposal] = []
+
+    def _note_upgrade(self, response: requests.Response, producer: str, version: str) -> None:
+        """Keep a require answer's X-Sanshain-Upgrade. Information, never a warning."""
+        upgrade = (response.headers.get("X-Sanshain-Upgrade") or "").strip()
+        if upgrade:
+            self.upgrades.append(UpgradeProposal(producer, version, upgrade))
+
+    def take_upgrades(self) -> list[UpgradeProposal]:
+        """The upgrade proposals received since the last call."""
+        taken, self.upgrades = self.upgrades, []
+        return taken
+
+    def upgrade_plan(self, requires: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]] | None:
+        """Sanshain Service 2.20.0's upgrade plan: per require the newest version none of its
+        endpoints breaks in, and the replacements to follow. Records nothing. None when the
+        service has no upgrade plan."""
+        response = requests.post(
+            f"{self.url}/upgrade-plan",
+            json={"requires": list(requires)},
+            headers=self.headers,
+            verify=self.verify,
+            timeout=HTTP_TIMEOUT,
+        )
+        if response.status_code == 404:
+            return None
+        self._report_warnings(response)
+        if response.status_code != 200:
+            raise SanshainError(f"Upgrade plan failed with status {response.status_code}: {response.text}")
+        try:
+            body = response.json()
+        except (ValueError, RecursionError) as e:
+            raise SanshainError(f"Could not read the upgrade plan: {e}") from e
+        plan = body.get("plan") if isinstance(body, dict) else None
+        if not isinstance(plan, list):
+            raise SanshainError("Could not read the upgrade plan")
+        return [p for p in plan if isinstance(p, dict)]
 
     def get_server_version(self) -> str | None:
         """Return the server's own build version string, or None if unreachable."""
@@ -757,6 +801,7 @@ class SanshainClient:
             else:
                 break
             response = post(payload)
+        self._note_upgrade(response, producer_name, version)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
     def require(
@@ -823,6 +868,7 @@ class SanshainClient:
             else:
                 break
             response = get(params)
+        self._note_upgrade(response, producer_name, version)
         return self._warned_call(response, lambda r: self._finish_require(r, producer_name, fmt))
 
     def push_catalog(
@@ -832,11 +878,14 @@ class SanshainClient:
         trunk: bool = False,
         file_label: str = "catalogInfo",
         annotations: _Annotations | None = None,
+        tag: str | None = None,
     ) -> dict[str, Any]:
         """Record the system's periphery from its Backstage catalog-info.yaml (PUT /catalog/<system>).
 
-        Carries `trunk: true` only for a trunk build and never a tag: the
-        endpoint answers 422 to unknown fields. Needs Sanshain Service 2.4.0;
+        Carries `trunk: true` only for a trunk build, and the build's Sanshain
+        tag for a tagged one (Sanshain Service 2.20.0 keeps the push in that
+        sanshain-branch; an older service answers 422 to the field, and gets
+        the push again without it, with a warning). Needs Sanshain Service 2.4.0;
         the system's annotations (system scope only) need 2.13.0, and an older
         service gets the push without them.
 
@@ -846,6 +895,8 @@ class SanshainClient:
         payload: dict[str, Any] = {"catalog_info_yaml": catalog_info_yaml}
         if trunk:
             payload["trunk"] = True
+        elif tag:
+            payload["tag"] = tag
         self._with_annotations(payload, annotations, provide=False)
 
         def put(body: dict[str, Any]) -> requests.Response:
@@ -858,8 +909,20 @@ class SanshainClient:
             )
 
         response = put(payload)
-        if self._refused_annotations(response, payload.get("annotations"), 422):
-            payload = {k: v for k, v in payload.items() if k != "annotations"}
+        # One refused field per answer: the tag (before 2.20.0), the annotations (before 2.13.0).
+        for _ in range(2):
+            if self._refused_annotations(response, payload.get("annotations"), 422):
+                payload = {k: v for k, v in payload.items() if k != "annotations"}
+            elif (
+                "tag" in payload
+                and response.status_code == 422
+                and CATALOG_TAG_REFUSED in (response.text or "")
+            ):
+                # A plain log line, as for annotations: strict mode does not fail on it.
+                print(f"⚠ {CATALOG_TAG_DROPPED_WARNING}", file=sys.stderr)
+                payload = {k: v for k, v in payload.items() if k != "tag"}
+            else:
+                break
             response = put(payload)
         warnings = self._report_warnings(response)
         try:

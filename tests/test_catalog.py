@@ -94,6 +94,23 @@ class TestPushCatalog(unittest.TestCase):
             "sanshain catalog needs Sanshain Service 2.4.0 or later (server version unknown)",
         )
 
+    @mock.patch("requests.put")
+    def test_an_old_service_refusing_the_tag_gets_the_push_without_it(self, mock_put: mock.MagicMock) -> None:
+        mock_put.side_effect = [
+            make_response(422, text="unknown field `tag`, expected one of `catalog_info_yaml`, `trunk`"),
+            recorded(),
+        ]
+        warnings: list[str] = []
+        client = SanshainClient("http://x", on_warning=warnings.append, strict=True)
+        with mock.patch("sys.stderr") as stderr:
+            client.push_catalog("s", CATALOG, tag="release-1")
+        self.assertEqual(
+            mock_put.call_args_list[0][1]["json"], {"catalog_info_yaml": CATALOG, "tag": "release-1"}
+        )
+        self.assertEqual(mock_put.call_args_list[1][1]["json"], {"catalog_info_yaml": CATALOG})
+        self.assertIn("does not take the catalog tag", "".join(str(c) for c in stderr.write.call_args_list))
+        self.assertEqual(warnings, [])
+
     @mock.patch("requests.get")
     @mock.patch("requests.put")
     def test_other_failures_use_the_normal_mapping(
@@ -164,11 +181,11 @@ class TestCliCatalog(CatalogProject):
         _, _, mock_put = self.run_cli()
         self.assertEqual(mock_put.call_args[1]["json"], {"catalog_info_yaml": CATALOG})
 
-    def test_tag_build_sends_neither_trunk_nor_tag(self) -> None:
+    def test_tag_build_sends_its_sanshain_tag(self) -> None:
         _, _, mock_put = self.run_cli("--tag", "release-1")
-        self.assertEqual(mock_put.call_args[1]["json"], {"catalog_info_yaml": CATALOG})
+        self.assertEqual(mock_put.call_args[1]["json"], {"catalog_info_yaml": CATALOG, "tag": "release-1"})
         _, _, mock_put = self.run_cli(env={"SANSHAIN_TAG": "release-1"})
-        self.assertEqual(mock_put.call_args[1]["json"], {"catalog_info_yaml": CATALOG})
+        self.assertEqual(mock_put.call_args[1]["json"], {"catalog_info_yaml": CATALOG, "tag": "release-1"})
 
     def test_200_prints_the_resources(self) -> None:
         code, out, _ = self.run_cli()

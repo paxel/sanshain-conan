@@ -45,7 +45,8 @@ rule = "pythonsecurity:S8707"
 path = "sanshainconan/cli.py"
 ignoreUntil = 2027-02-18
 reason = """The command reads the spec files and writes into the output directories that \
-sanshain.yaml names, relative to it; the file is the user's own."""
+sanshain.yaml names, relative to it; the file is the user's own. The upgrade command rewrites \
+the sanshain.yaml the user names with --config; that is what it is run for."""
 
 [[IgnoredAlerts]]
 tool = "SonarQube Cloud"

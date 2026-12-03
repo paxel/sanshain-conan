@@ -87,7 +87,7 @@ class BestEffortTestCase(unittest.TestCase):
         return message.format(path=self.config_file)
 
     def failing_client(self) -> mock.Mock:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.side_effect = SanshainError("Request failed with status 500: boom")
         client.provide_asyncapi.return_value = OK
         client.require.side_effect = [

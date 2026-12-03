@@ -66,7 +66,7 @@ class PathsTestCase(unittest.TestCase):
             shutil.rmtree(d)
 
     def client(self) -> mock.Mock:
-        client = mock.Mock()
+        client = mock.Mock(**{"take_upgrades.return_value": []})
         client.provide.return_value = {"version": "1.2.0", "stability": "snapshot", "changes": {}}
         client.require.return_value = {
             "not_modified": False,

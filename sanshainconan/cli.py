@@ -414,6 +414,7 @@ def main() -> None:
                 version = req["version"]
                 api_type = req.get("apiType")
                 fmt = req.get("format")
+                named_file = req.get("outputFile")
 
                 # Resolve relative to config file location
                 config_dir = os.path.dirname(os.path.abspath(args.config))
@@ -429,7 +430,9 @@ def main() -> None:
 
                 try:
                     if len(endpoints) > 1:
-                        cache_key = SanshainCache.require_bundle_key(service_name, version, fmt, output_dir)
+                        cache_key = SanshainCache.require_bundle_key(
+                            service_name, version, fmt, output_dir, named_file
+                        )
                         cached_etag = etag_for(cache, cache_key, output_file)
 
                         result = client.require_bundle(
@@ -448,7 +451,7 @@ def main() -> None:
                     else:
                         ep = endpoints[0]
                         cache_key = SanshainCache.require_key(
-                            service_name, version, ep["method"], ep["path"], fmt, output_dir
+                            service_name, version, ep["method"], ep["path"], fmt, output_dir, named_file
                         )
                         cached_etag = etag_for(cache, cache_key, output_file)
 

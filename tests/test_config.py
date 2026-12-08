@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from sanshainconan.config import ConfigError, SanshainConfig, load_config
+from sanshainconan.config import ConfigError, SanshainConfig, load_config, require_file_name
 
 
 class TestSanshainConfig(unittest.TestCase):
@@ -228,6 +228,12 @@ class TestSanshainConfig(unittest.TestCase):
         self.assertEqual(config.requires[0]["outputFile"], "users-api.yml")
         self.assertEqual(config.unknown_fields, [])
 
+    def test_an_output_file_with_no_value_counts_as_absent(self) -> None:
+        data = self._valid_data()
+        data["requires"][0]["outputFile"] = None
+        config = load_config(self._write(data))
+        self.assertEqual(require_file_name(config.requires[0]), "other-service.yaml")
+
     def test_an_output_file_that_is_no_plain_file_name_is_refused_by_name(self) -> None:
         plain = "must be a plain file name inside outputDirectory, without / or \\ and not . or .."
         cases: list[tuple[Any, str]] = [
@@ -237,8 +243,9 @@ class TestSanshainConfig(unittest.TestCase):
             ("..", f"requires[0] (other-service): 'outputFile' '..' {plain}"),
             ("", "requires[0] (other-service): 'outputFile' must not be blank"),
             ("  ", "requires[0] (other-service): 'outputFile' must not be blank"),
-            (None, "requires[0] (other-service): 'outputFile' must be a string, not None"),
             (7, "requires[0] (other-service): 'outputFile' must be a string, not 7"),
+            (["a.yaml"], "requires[0] (other-service): 'outputFile' must be a string, not ['a.yaml']"),
+            ({"a": 1}, "requires[0] (other-service): 'outputFile' must be a string, not {'a': 1}"),
         ]
         for value, message in cases:
             with self.subTest(value=value):

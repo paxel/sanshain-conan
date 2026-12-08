@@ -88,8 +88,8 @@ def _unsupported_api_type(api_type: object) -> str:
 def require_file_name(req: Mapping[str, Any]) -> str:
     """The name of the file a require writes inside its outputDirectory: its
     `outputFile` as written (sancon-1013), or `<serviceName>.proto` for proto
-    and `<serviceName>.yaml` otherwise."""
-    if "outputFile" in req:
+    and `<serviceName>.yaml` otherwise. `outputFile:` with no value counts as absent."""
+    if req.get("outputFile") is not None:
         return str(req["outputFile"])
     ext = "proto" if req.get("apiType") in ("proto", "grpc") else "yaml"
     return f"{req['serviceName']}.{ext}"
@@ -291,7 +291,7 @@ class SanshainConfig:
                     f"{context}: format {req['format']!r} with apiType {req.get('apiType') or 'openapi'!r} "
                     "is not supported; the only combination is apiType: asyncapi with format: openapi"
                 )
-            if "outputFile" in req:
+            if req.get("outputFile") is not None:
                 _validate_output_file(req["outputFile"], context)
             # Two entries writing one file would overwrite each other (sancon-1013). The
             # directory as written, with forward slashes and normalized, as the
@@ -369,7 +369,8 @@ class SanshainConfig:
 
 
 def _validate_output_file(value: Any, context: str) -> None:
-    """A plain file name inside outputDirectory: no folder, not `.` or `..`, not blank."""
+    """A plain file name inside outputDirectory: no folder, not `.` or `..`, not blank.
+    Not called for no value (YAML null): that counts as absent."""
     if not isinstance(value, str):
         raise ConfigError(f"{context}: 'outputFile' must be a string, not {value!r}")
     if not value.strip():

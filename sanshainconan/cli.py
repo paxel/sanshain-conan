@@ -17,7 +17,7 @@ from .client import (
     resolve_stream,
     stream_declared,
 )
-from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat
+from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat, require_file_name
 from .upgrade import ALERT_CAT, apply_yaml_moves, yaml_moves
 
 
@@ -425,8 +425,7 @@ def main() -> None:
                 )
                 os.makedirs(output_path, exist_ok=True)
 
-                ext = "proto" if api_type in ("proto", "grpc") else "yaml"
-                output_file = os.path.join(output_path, f"{service_name}.{ext}")
+                output_file = os.path.join(output_path, require_file_name(req))
 
                 try:
                     if len(endpoints) > 1:

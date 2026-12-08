@@ -38,6 +38,7 @@ requires:
   - serviceName: other-service
     version: 1.2.0                # an exact pin
     outputDirectory: generated/sanshain
+    # outputFile: other-api.yaml  # optional: the file's name; other-service.yaml when left out
     endpoints:
       - method: GET
         path: /api/v1/user

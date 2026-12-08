@@ -77,6 +77,7 @@ class TestFindUnknownFields(unittest.TestCase):
                     "apiType": "openapi",
                     "version": "1.0.0",
                     "outputDirectory": "g",
+                    "outputFile": "s.yaml",
                     "endpoints": [{"method": "GET", "path": "/"}],
                 }
             ],

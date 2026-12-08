@@ -45,13 +45,15 @@ class TestCliRequireCache(unittest.TestCase):
         self.addCleanup(os.chdir, self.cwd)
         self.config_file = os.path.join(self.folder, "sanshain.yaml")
 
-    def write(self, *directories: str) -> None:
+    def write(self, *directories: str, output_file: str | None = None) -> None:
+        named: dict[str, str] = {} if output_file is None else {"outputFile": output_file}
         entries = [
             {
                 "serviceName": "users",
                 "version": "1.0.0",
                 "outputDirectory": directory,
                 "endpoints": [{"method": "GET", "path": "/users"}],
+                **named,
             }
             for directory in directories
         ]
@@ -97,6 +99,23 @@ class TestCliRequireCache(unittest.TestCase):
         client, _ = self.run_cli()
         self.assertIsNone(client.require.call_args.args[6])
         self.assertEqual(self.read("gen", "users.yaml"), b"paths: {}")
+
+    def test_a_changed_output_file_is_fetched_again_and_the_old_file_stays(self) -> None:
+        self.write("gen", output_file="users-a.yaml")
+        self.run_cli()
+        self.write("gen", output_file="users-b.yaml")
+        client, out = self.run_cli()
+        self.assertIsNone(client.require.call_args.args[6])
+        self.assertIn("Saved to", out)
+        self.assertEqual(self.read("gen", "users-b.yaml"), b"paths: {}")
+        self.assertEqual(self.read("gen", "users-a.yaml"), b"paths: {}")
+
+    def test_a_present_named_output_file_still_sends_the_stored_etag(self) -> None:
+        self.write("gen", output_file="users-a.yaml")
+        self.run_cli()
+        client, out = self.run_cli()
+        self.assertEqual(client.require.call_args.args[6], '"e1"')
+        self.assertIn("unchanged (304)", out)
 
     def test_a_state_entry_that_is_no_etag_record_is_fetched_again(self) -> None:
         self.write("gen")

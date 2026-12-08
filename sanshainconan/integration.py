@@ -35,7 +35,7 @@ from .client import (
     resolve_stream,
     stream_declared,
 )
-from .config import ConfigError, load_config, puzzled_cat
+from .config import ConfigError, load_config, puzzled_cat, require_file_name
 from .upgrade import ALERT_CAT
 
 _T = TypeVar("_T")
@@ -324,8 +324,7 @@ class Sanshain:
                         requires_hash=requires_hash,
                     )
 
-                ext = "proto" if api_type in ("proto", "grpc") else "yaml"
-                output_file = os.path.join(base_output, f"{service_name}.{ext}")
+                output_file = os.path.join(base_output, require_file_name(req))
                 # Binary: the server's bytes as they are, no newline translation.
                 with open(output_file, "wb") as f:
                     f.write(result["body"])

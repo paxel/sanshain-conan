@@ -1,5 +1,6 @@
 import hashlib
 import os
+import posixpath
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -68,7 +69,7 @@ _KNOWN_TOP = {
     "requires",
 }
 _KNOWN_PROVIDE = {"file", "apiType", "retired", "openApiFile", "asyncApiFile", "protoFile", "combine"}
-_KNOWN_REQUIRE = {"serviceName", "apiType", "version", "outputDirectory", "endpoints", "format"}
+_KNOWN_REQUIRE = {"serviceName", "apiType", "version", "outputDirectory", "outputFile", "endpoints", "format"}
 _KNOWN_ENDPOINT = {"method", "path"}
 _KNOWN_ANNOTATION = {"scope", "name", "value"}
 _ANNOTATION_SCOPES = ("version", "system")
@@ -82,6 +83,16 @@ _Walk = Callable[[Any, str], None]
 
 def _unsupported_api_type(api_type: object) -> str:
     return f"unsupported apiType {api_type!r} — use openapi, asyncapi or proto (grpc means proto)"
+
+
+def require_file_name(req: Mapping[str, Any]) -> str:
+    """The name of the file a require writes inside its outputDirectory: its
+    `outputFile` as written (sancon-1013), or `<serviceName>.proto` for proto
+    and `<serviceName>.yaml` otherwise."""
+    if "outputFile" in req:
+        return str(req["outputFile"])
+    ext = "proto" if req.get("apiType") in ("proto", "grpc") else "yaml"
+    return f"{req['serviceName']}.{ext}"
 
 
 def find_unknown_fields(data: Any) -> list[str]:
@@ -252,6 +263,7 @@ class SanshainConfig:
         for i, p in enumerate(self.provides):
             validate_provide(p, f"provides[{i}]")
 
+        written_by: dict[str, str] = {}
         for i, req in enumerate(self.requires):
             if not isinstance(req, dict):
                 raise ConfigError(
@@ -279,6 +291,19 @@ class SanshainConfig:
                     f"{context}: format {req['format']!r} with apiType {req.get('apiType') or 'openapi'!r} "
                     "is not supported; the only combination is apiType: asyncapi with format: openapi"
                 )
+            if "outputFile" in req:
+                _validate_output_file(req["outputFile"], context)
+            # Two entries writing one file would overwrite each other (sancon-1013). The
+            # directory as written, with forward slashes and normalized, as the
+            # require cache keys it: every entry resolves it against one folder.
+            directory = posixpath.normpath(str(req["outputDirectory"]).replace("\\", "/"))
+            target = posixpath.join(directory, require_file_name(req))
+            if target in written_by:
+                raise ConfigError(
+                    f"{written_by[target]} and {context} both write {target} — "
+                    "give one of them another outputFile"
+                )
+            written_by[target] = context
 
     def requires_hash(self) -> str | None:
         """The hash of the `requires` section, sent with every require so that
@@ -341,6 +366,19 @@ class SanshainConfig:
                 raise ConfigError(
                     f"{context}: scope '{entry['scope']}' is not supported — use version or system"
                 )
+
+
+def _validate_output_file(value: Any, context: str) -> None:
+    """A plain file name inside outputDirectory: no folder, not `.` or `..`, not blank."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{context}: 'outputFile' must be a string, not {value!r}")
+    if not value.strip():
+        raise ConfigError(f"{context}: 'outputFile' must not be blank")
+    if "/" in value or "\\" in value or value in (".", ".."):
+        raise ConfigError(
+            f"{context}: 'outputFile' {value!r} must be a plain file name inside outputDirectory, "
+            "without / or \\ and not . or .."
+        )
 
 
 def load_config(path: str | os.PathLike[str], best_effort: bool = False) -> SanshainConfig:

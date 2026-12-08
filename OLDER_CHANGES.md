@@ -3,6 +3,16 @@
 This file contains historical changelog entries for sanshain-conan.
 For recent changes, see [CHANGELOG.md](CHANGELOG.md).
 
+## [2.8.0] - 2026-12-08
+
+### Added
+
+- A `requires` entry's `outputFile` names the file the require writes inside `outputDirectory` instead of `<serviceName>.yaml` ([sancon-1013](https://github.com/paxel/sanshain-conan/issues/29)).
+
+### Changed
+
+- Two `requires` entries that write the same file are refused when `sanshain.yaml` is read, naming both; before, the later one overwrote the earlier ([sancon-1013](https://github.com/paxel/sanshain-conan/issues/29)).
+
 ## [2.7.0] - 2026-12-03
 
 ### Added

@@ -540,8 +540,9 @@ def run_upgrade(client: SanshainClient, requires: Sequence[Mapping[str, Any]], c
         return
     with open(config_path, encoding="utf-8", newline="") as f:
         text = f.read()
+    moved = apply_yaml_moves(text, moves)
     with open(config_path, "w", encoding="utf-8", newline="") as f:
-        f.write(apply_yaml_moves(text, moves))
+        f.write(moved)
     print(ALERT_CAT)
     for move in moves:
         planned = plan[move.index]

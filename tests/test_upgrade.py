@@ -256,6 +256,17 @@ class TestCommandLine(unittest.TestCase):
         self.assertIn("every require is on its newest compatible version", out)
         self.assertEqual(client.upgrade_plan.call_args[0][0][0]["producername"], "orders")
 
+    def test_upgrade_leaves_the_file_alone_when_the_moves_cannot_be_applied(self) -> None:
+        with open(self.config, encoding="utf-8") as f:
+            before = f.read()
+        client = mock.Mock(**{"upgrade_plan.return_value": [{"upgrade": None}]})
+        requires = [{"serviceName": "orders", "version": "1.0.0", "endpoints": []}]
+        with mock.patch("sanshainconan.cli.yaml_moves", return_value=[YamlMove(5, "1.1.0", [])]):
+            with self.assertRaisesRegex(ValueError, "require 6 is not in sanshain.yaml"):
+                run_upgrade(client, requires, self.config)
+        with open(self.config, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
 
 class TestEndpointMatching(unittest.TestCase):
     def test_the_endpoint_is_picked_by_method_and_path_and_comments_are_skipped(self) -> None:

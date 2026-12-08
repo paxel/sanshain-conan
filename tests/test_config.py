@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from sanshainconan.config import ConfigError, SanshainConfig, load_config
+from sanshainconan.config import ConfigError, SanshainConfig, load_config, require_file_name
 
 
 class TestSanshainConfig(unittest.TestCase):
@@ -220,6 +220,83 @@ class TestSanshainConfig(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertIn("'releaseBranches' is no longer supported", msg)
         self.assertIn("SANSHAIN_GA=true", msg)
+
+    def test_output_file_is_taken_as_written(self) -> None:
+        data = self._valid_data()
+        data["requires"][0]["outputFile"] = "users-api.yml"
+        config = load_config(self._write(data))
+        self.assertEqual(config.requires[0]["outputFile"], "users-api.yml")
+        self.assertEqual(config.unknown_fields, [])
+
+    def test_an_output_file_with_no_value_counts_as_absent(self) -> None:
+        data = self._valid_data()
+        data["requires"][0]["outputFile"] = None
+        config = load_config(self._write(data))
+        self.assertEqual(require_file_name(config.requires[0]), "other-service.yaml")
+
+    def test_an_output_file_that_is_no_plain_file_name_is_refused_by_name(self) -> None:
+        plain = "must be a plain file name inside outputDirectory, without / or \\ and not . or .."
+        cases: list[tuple[Any, str]] = [
+            ("gen/users.yaml", f"requires[0] (other-service): 'outputFile' 'gen/users.yaml' {plain}"),
+            ("gen\\users.yaml", f"requires[0] (other-service): 'outputFile' 'gen\\\\users.yaml' {plain}"),
+            (".", f"requires[0] (other-service): 'outputFile' '.' {plain}"),
+            ("..", f"requires[0] (other-service): 'outputFile' '..' {plain}"),
+            ("", "requires[0] (other-service): 'outputFile' must not be blank"),
+            ("  ", "requires[0] (other-service): 'outputFile' must not be blank"),
+            (7, "requires[0] (other-service): 'outputFile' must be a string, not 7"),
+            (["a.yaml"], "requires[0] (other-service): 'outputFile' must be a string, not ['a.yaml']"),
+            ({"a": 1}, "requires[0] (other-service): 'outputFile' must be a string, not {'a': 1}"),
+        ]
+        for value, message in cases:
+            with self.subTest(value=value):
+                data = self._valid_data()
+                data["requires"][0]["outputFile"] = value
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(self._write(data))
+                self.assertEqual(str(ctx.exception), message)
+
+    def test_two_entries_writing_one_file_are_refused_naming_both(self) -> None:
+        def entry(name: str, directory: str = "gen", **extra: Any) -> dict[str, Any]:
+            return {
+                "serviceName": name,
+                "version": "1.2.0",
+                "outputDirectory": directory,
+                "endpoints": [{"path": "/foo", "method": "GET"}],
+                **extra,
+            }
+
+        cases: list[tuple[list[dict[str, Any]], str]] = [
+            (
+                [entry("users", outputFile="api.yaml"), entry("orders", "./gen/", outputFile="api.yaml")],
+                "requires[0] (users) and requires[1] (orders) both write gen/api.yaml",
+            ),
+            (
+                [entry("users"), entry("orders", "gen\\", outputFile="users.yaml")],
+                "requires[0] (users) and requires[1] (orders) both write gen/users.yaml",
+            ),
+            (
+                [entry("users"), entry("orders"), entry("users", version="2.0.0")],
+                "requires[0] (users) and requires[2] (users) both write gen/users.yaml",
+            ),
+        ]
+        for requires, message in cases:
+            with self.subTest(message=message):
+                data = self._valid_data()
+                data["requires"] = requires
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(self._write(data))
+                self.assertEqual(str(ctx.exception), f"{message} — give one of them another outputFile")
+
+    def test_entries_writing_different_files_are_taken(self) -> None:
+        data = self._valid_data()
+        base = data["requires"][0]
+        data["requires"] = [
+            base,
+            {**base, "outputFile": "other-service-v2.yaml"},
+            {**base, "outputDirectory": "gen/b"},
+            {**base, "apiType": "proto"},
+        ]
+        self.assertEqual(len(load_config(self._write(data)).requires), 4)
 
 
 class TestRetiredEntries(unittest.TestCase):

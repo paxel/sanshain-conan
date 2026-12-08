@@ -52,6 +52,8 @@ Reads the `provide` section from `sanshain.yaml` and uploads the specification t
 ### `sanshain.require()`
 Reads the `requires` section from `sanshain.yaml` and downloads the specifications at each entry's pinned `version` to the specified output directories.
 
+Each entry writes `<serviceName>.yaml` (`<serviceName>.proto` for proto) into its `outputDirectory`, or the plain file name its `outputFile` gives, as written; two entries that would write the same file are refused.
+
 An `apiType: asyncapi` entry with `format: openapi` downloads the channels as an OpenAPI document instead, under the same file name (list the entry twice with different `outputDirectory`s for both formats). `format` accepts only `openapi`, only with `apiType: asyncapi`, and needs Sanshain Service 2.4.0 or later.
 
 ### `sanshain.catalog()`

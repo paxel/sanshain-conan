@@ -17,7 +17,7 @@ from .client import (
     resolve_stream,
     stream_declared,
 )
-from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat
+from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat, require_file_name
 from .upgrade import ALERT_CAT, apply_yaml_moves, yaml_moves
 
 
@@ -414,6 +414,7 @@ def main() -> None:
                 version = req["version"]
                 api_type = req.get("apiType")
                 fmt = req.get("format")
+                named_file = req.get("outputFile")
 
                 # Resolve relative to config file location
                 config_dir = os.path.dirname(os.path.abspath(args.config))
@@ -425,12 +426,13 @@ def main() -> None:
                 )
                 os.makedirs(output_path, exist_ok=True)
 
-                ext = "proto" if api_type in ("proto", "grpc") else "yaml"
-                output_file = os.path.join(output_path, f"{service_name}.{ext}")
+                output_file = os.path.join(output_path, require_file_name(req))
 
                 try:
                     if len(endpoints) > 1:
-                        cache_key = SanshainCache.require_bundle_key(service_name, version, fmt, output_dir)
+                        cache_key = SanshainCache.require_bundle_key(
+                            service_name, version, fmt, output_dir, named_file
+                        )
                         cached_etag = etag_for(cache, cache_key, output_file)
 
                         result = client.require_bundle(
@@ -449,7 +451,7 @@ def main() -> None:
                     else:
                         ep = endpoints[0]
                         cache_key = SanshainCache.require_key(
-                            service_name, version, ep["method"], ep["path"], fmt, output_dir
+                            service_name, version, ep["method"], ep["path"], fmt, output_dir, named_file
                         )
                         cached_etag = etag_for(cache, cache_key, output_file)
 

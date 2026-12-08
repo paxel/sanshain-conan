@@ -74,7 +74,41 @@ class PathsTestCase(unittest.TestCase):
             "body": b"openapi: 3.0.0",
             "etag": None,
         }
+        client.require_bundle.return_value = client.require.return_value
         return client
+
+    def write_requires(self, *requires: dict[str, Any]) -> None:
+        write_config(
+            self.config_dir,
+            {
+                "sanshainUrl": "http://localhost:8080",
+                "serviceName": "my-service",
+                "requires": list(requires),
+            },
+        )
+
+    def assert_written(self, *names: str) -> None:
+        self.assertEqual(sorted(os.listdir(os.path.join(self.config_dir, "gen"))), sorted(names))
+
+
+def require_entry(service: str, endpoints: int, **extra: Any) -> dict[str, Any]:
+    """A require of `endpoints` endpoints into gen: two or more make a bundle."""
+    return {
+        "serviceName": service,
+        "version": "1.2.0",
+        "outputDirectory": "gen",
+        "endpoints": [{"path": f"/foo/{i}", "method": "GET"} for i in range(endpoints)],
+        **extra,
+    }
+
+
+# A single require and a bundle, each named by its outputFile.
+NAMED = (
+    require_entry("other-service", 1, outputFile="single.yml"),
+    require_entry("billing", 2, outputFile="billing-api.yaml"),
+)
+# The same without outputFile: today's names.
+UNNAMED = (require_entry("other-service", 1), require_entry("billing", 2))
 
 
 class TestCliPaths(PathsTestCase):
@@ -125,6 +159,16 @@ class TestCliPaths(PathsTestCase):
         self.assertIn("version: 9.9.9", client.provide.call_args[0][1])
         self.assertTrue(os.path.exists(os.path.join(out_dir, "other-service.yaml")))
 
+    def test_output_file_names_the_file_of_a_single_require_and_of_a_bundle(self) -> None:
+        self.write_requires(*NAMED)
+        self._run("require", self.client())
+        self.assert_written("single.yml", "billing-api.yaml")
+
+    def test_without_output_file_the_names_stay(self) -> None:
+        self.write_requires(*UNNAMED)
+        self._run("require", self.client())
+        self.assert_written("other-service.yaml", "billing.yaml")
+
 
 class TestHelperPaths(PathsTestCase):
     def _helper(self) -> Any:  # the helper, its client replaced by a mock
@@ -145,6 +189,16 @@ class TestHelperPaths(PathsTestCase):
         self.assertTrue(os.path.exists(os.path.join(self.config_dir, "gen", "other-service.yaml")))
         self.assertFalse(os.path.exists(os.path.join(self.recipe_dir, "gen")))
         self.assertFalse(os.path.exists(os.path.join(self.work_dir, "gen")))
+
+    def test_output_file_names_the_file_of_a_single_require_and_of_a_bundle(self) -> None:
+        self.write_requires(*NAMED)
+        self._helper().require()
+        self.assert_written("single.yml", "billing-api.yaml")
+
+    def test_without_output_file_the_names_stay(self) -> None:
+        self.write_requires(*UNNAMED)
+        self._helper().require()
+        self.assert_written("other-service.yaml", "billing.yaml")
 
     def test_default_config_is_found_in_the_project_root(self) -> None:
         # Without config_path the helper loads <export_sources_folder>/sanshain.yaml

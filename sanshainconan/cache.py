@@ -51,24 +51,32 @@ class SanshainCache:
         path: str,
         fmt: str | None = None,
         output_dir: str | None = None,
+        output_file: str | None = None,
     ) -> str:
-        # The format and the output directory are part of the key, so neither
-        # the AsyncAPI and the OpenAPI rendering of the same pin nor two
-        # directories it is written to share an ETag.
-        return _suffixed(f"{service_name}|{version}|{method}|{path}", fmt, output_dir)
+        # The format, the output directory and a set outputFile are part of the
+        # key, so neither the AsyncAPI and the OpenAPI rendering of the same pin
+        # nor two files it is written to share an ETag.
+        return _suffixed(f"{service_name}|{version}|{method}|{path}", fmt, output_dir, output_file)
 
     @staticmethod
     def require_bundle_key(
-        service_name: str, version: str, fmt: str | None = None, output_dir: str | None = None
+        service_name: str,
+        version: str,
+        fmt: str | None = None,
+        output_dir: str | None = None,
+        output_file: str | None = None,
     ) -> str:
-        return _suffixed(f"{service_name}|{version}|bundle", fmt, output_dir)
+        return _suffixed(f"{service_name}|{version}|bundle", fmt, output_dir, output_file)
 
 
-def _suffixed(key: str, fmt: str | None, output_dir: str | None) -> str:
+def _suffixed(key: str, fmt: str | None, output_dir: str | None, output_file: str | None) -> str:
     if fmt:
         key = f"{key}|format={fmt}"
     if output_dir:
         # As written in sanshain.yaml, with forward slashes and normalized.
         normalized = posixpath.normpath(str(output_dir).replace("\\", "/"))
         key = f"{key}|out={normalized}"
+    if output_file:
+        # Only when set (sancon-1013), so the keys of entries without one stay as they were.
+        key = f"{key}|file={output_file}"
     return key

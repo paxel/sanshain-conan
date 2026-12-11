@@ -19,7 +19,7 @@ import yaml
 
 from sanshainconan.cli import main
 from sanshainconan.client import SanshainClient, SanshainError, VersionConflictError
-from sanshainconan.compatibility import no_report_warning, report_lines, wants_report
+from sanshainconan.compatibility import header_lines, no_report_warning, report_lines, wants_report
 from sanshainconan.integration import Sanshain
 
 SPEC = "openapi: 3.0.0\ninfo:\n  title: svc\n  version: 1.0.0\npaths: {}\n"
@@ -65,6 +65,8 @@ ACCEPTED_REPORT: dict[str, Any] = {
     "breaks": [],
 }
 REFUSED_LINES = [
+    "Compatibility of svc 1.0.0 (openapi, snapshot) from openapi.yaml: refused (breaking_without_major)",
+    "Compared with 1.0.0 (ga), impact major",
     "The spec removes an operation consumers use.",
     "operation_removed DELETE /users/{id}: the operation is gone",
     "Keep v1 and add the change as /v2/users/{id}.",
@@ -217,11 +219,24 @@ class TestReport(unittest.TestCase):
         for other in ("snapshot_on_ga", "snapshot_owned", None):
             self.assertFalse(wants_report(VersionConflictError("taken", "2.0.0", other)), other)
 
-    def test_explanation_breaks_then_proposals(self) -> None:
-        self.assertEqual(report_lines(REFUSED_REPORT), REFUSED_LINES)
+    def test_header_explanation_breaks_then_proposals(self) -> None:
+        self.assertEqual(report_lines(REFUSED_REPORT, "openapi.yaml"), REFUSED_LINES)
 
-    def test_omitted_fields_print_nothing(self) -> None:
-        self.assertEqual(report_lines({"accepted": True, "baseline": None}), [])
+    def test_omitted_fields_print_only_the_verdict(self) -> None:
+        self.assertEqual(
+            report_lines({**ACCEPTED_REPORT, "explanation": ""}, "api/openapi.yaml"),
+            ["Compatibility of svc 1.1.0 (openapi, snapshot) from api/openapi.yaml: accepted"],
+        )
+
+    def test_a_refusal_without_rule_and_a_baseline_without_impact(self) -> None:
+        report = {**ACCEPTED_REPORT, "accepted": False, "baseline": {"version": "1.0.0", "stability": "ga"}}
+        self.assertEqual(
+            header_lines(report, "openapi.yaml"),
+            [
+                "Compatibility of svc 1.1.0 (openapi, snapshot) from openapi.yaml: refused",
+                "Compared with 1.0.0 (ga)",
+            ],
+        )
 
     def test_the_warning_names_the_service(self) -> None:
         self.assertEqual(
@@ -248,7 +263,7 @@ class TestRefusedProvide(ServiceTestCase):
         self.service.answers["/compatibility-report"] = (200, REFUSED_REPORT)
         code, out = self.run_cli("--ga", "provide")
         self.assertEqual(code, 1)
-        self.assertIn(REFUSED_LINES[1], out)
+        self.assertIn(REFUSED_LINES[3], out)
         self.assertEqual(self.service.report_requests()[0]["stability"], "ga")
 
     def test_a_stability_refusal_asks_for_no_report(self) -> None:
@@ -297,17 +312,17 @@ class TestCompatibilityCommand(ServiceTestCase):
         code, out = self.run_cli("compatibility")
         self.assertEqual(code, 0)
         self.assertIn("Nothing breaks.", self.stdout)
-        self.assertIn("✓ Would be accepted as 1.1.0 (snapshot)", self.stdout)
+        self.assertEqual(
+            self.stdout,
+            "Compatibility of svc 1.1.0 (openapi, snapshot) from openapi.yaml: accepted\nNothing breaks.\n",
+        )
         self.assertEqual(self.service.paths(), ["/compatibility-report"])
 
     def test_a_refused_spec_prints_the_report_and_exits_1(self) -> None:
         self.service.answers["/compatibility-report"] = (200, REFUSED_REPORT)
         code, out = self.run_cli("compatibility")
         self.assertEqual(code, 1)
-        self.assertIn("\n".join(REFUSED_LINES), out)
-        self.assertIn(
-            "✗ Would be refused: a breaking change needs a new major version (proposed_version: 2.0.0)", out
-        )
+        self.assertEqual(self.stdout, "\n".join(REFUSED_LINES) + "\n")
 
     def test_best_effort_does_not_fail_on_a_refusal(self) -> None:
         self.service.answers["/compatibility-report"] = (200, REFUSED_REPORT)

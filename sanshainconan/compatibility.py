@@ -24,10 +24,31 @@ def no_report_warning(url: str) -> str:
     return f"Sanshain {url} has no compatibility report (needs 2.22.0)"
 
 
-def report_lines(report: Mapping[str, Any]) -> list[str]:
-    """The explanation, each break as `<kind> <location>: <message>`, then each
-    proposal's text and its YAML as the service sent them."""
-    lines: list[str] = []
+def header_lines(report: Mapping[str, Any], file_path: str) -> list[str]:
+    """The two lines that open a report, the same in every Sanshain client: the
+    verdict, and what the spec was compared with when there is a baseline."""
+    verdict = "accepted"
+    if report.get("accepted") is not True:
+        rule = report.get("rule")
+        verdict = f"refused ({rule})" if rule else "refused"
+    lines = [
+        f"Compatibility of {report.get('producername', '?')} {report.get('version', '?')} "
+        f"({report.get('api_type', '?')}, {report.get('stability', '?')}) from {file_path}: {verdict}"
+    ]
+    baseline = report.get("baseline")
+    if isinstance(baseline, dict):
+        impact = report.get("impact")
+        lines.append(
+            f"Compared with {baseline.get('version', '?')} ({baseline.get('stability', '?')})"
+            + (f", impact {impact}" if impact else "")
+        )
+    return lines
+
+
+def report_lines(report: Mapping[str, Any], file_path: str) -> list[str]:
+    """The header, the explanation, each break as `<kind> <location>: <message>`,
+    then each proposal's text and its YAML as the service sent them."""
+    lines = header_lines(report, file_path)
     explanation = report.get("explanation")
     if isinstance(explanation, str) and explanation:
         lines.extend(explanation.splitlines())
@@ -51,6 +72,7 @@ def explain_refusal(
     client: SanshainClient,
     error: VersionConflictError,
     producer_name: str,
+    file_path: str,
     content: str,
     api_type: str | None,
     stability: str,
@@ -69,5 +91,5 @@ def explain_refusal(
     if report is None:
         warn(no_report_warning(client.url))
         return
-    for line in report_lines(report):
+    for line in report_lines(report, file_path):
         emit(line)

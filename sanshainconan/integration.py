@@ -184,6 +184,7 @@ class Sanshain:
                     self.client,
                     e,
                     self.config.service_name,
+                    file_path,
                     content,
                     effective_type,
                     self.stability,

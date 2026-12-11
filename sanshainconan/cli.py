@@ -331,6 +331,7 @@ def main() -> None:
                         client,
                         e,
                         config.service_name,
+                        file_path,
                         content,
                         effective_type,
                         stability,
@@ -578,7 +579,6 @@ def run_compatibility(
                     raise SanshainError(f"File not found: {full_path}")
                 with open(full_path, encoding="utf-8-sig") as f:  # UTF-8, BOM stripped
                     content = f.read()
-                print(f"Compatibility of {effective_type} {config.service_name} (stability: {stability})...")
                 report = client.compatibility_report(config.service_name, content, effective_type, stability)
             except StrictError:
                 raise
@@ -592,15 +592,10 @@ def run_compatibility(
                 # An older service has no report for any spec: one warning, and the command goes on.
                 warn(no_report_warning(client.url))
                 return ok
-            for line in report_lines(report):
+            for line in report_lines(report, file_path):
                 print(line)
             if report.get("accepted") is True:
-                version = report.get("version", "?")
-                print(f"✓ Would be accepted as {version} ({report.get('stability', stability)})")
                 continue
-            reason = report.get("message") or report.get("rule") or "refused"
-            proposed = report.get("proposed_version")
-            print(f"✗ Would be refused: {reason}" + (f" (proposed_version: {proposed})" if proposed else ""))
             if config.best_effort:
                 print("Continuing (best effort)")
             else:

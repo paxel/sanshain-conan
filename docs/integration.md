@@ -99,3 +99,4 @@ With `autoGa: true` in `sanshain.yaml` a provide is GA whenever the build declar
 - `404`: the producer or the pinned version does not exist — fix the `version` pin (list available versions: `GET /producers/<serviceName>/versions`).
 - `410`: the pinned version exists but deliberately lacks the requested endpoint(s).
 - `409` (provide): rejected by the version rules; the error names the `proposed_version` to publish as instead — update the version in your spec file and republish.
+  When the rule is `breaking_without_major` or `immutable_ga` (or the service names none), the compatibility report of the spec is written to the output before the error: what breaks, as `<kind> <location>: <message>`, and for OpenAPI how to keep v1 on a new endpoint version. A service before 2.22.0 has no report; that is one warning.

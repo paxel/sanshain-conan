@@ -326,13 +326,15 @@ class SanshainError(Exception):
 class VersionConflictError(SanshainError):
     """The server rejected a provide by the version rules (409).
 
-    Carries the server's message and the `proposed_version` — the next free
-    version to publish as instead.
+    Carries the server's message, the `proposed_version` — the next free
+    version to publish as instead — and the `rule` that refused it, None
+    from a service before 2.22.0, which names none.
     """
 
-    def __init__(self, server_message: str, proposed_version: str) -> None:
+    def __init__(self, server_message: str, proposed_version: str, rule: str | None = None) -> None:
         self.server_message = server_message
         self.proposed_version = proposed_version
+        self.rule = rule
         super().__init__(f"{server_message} (proposed_version: {proposed_version})")
 
 
@@ -399,6 +401,46 @@ class SanshainClient:
             raise SanshainError("Could not read the upgrade plan")
         return [p for p in plan if isinstance(p, dict)]
 
+    def compatibility_report(
+        self, producer_name: str, content: str, api_type: str | None, stability: str
+    ) -> dict[str, Any] | None:
+        """Sanshain Service 2.22.0's compatibility report of a spec: whether a provide of it
+        would be accepted, what breaks and how to keep the old version. Records nothing.
+        None when the service has no compatibility report (before 2.22.0)."""
+        payload = {
+            "producername": producer_name,
+            "api_type": "proto" if api_type in ("proto", "grpc") else (api_type or "openapi"),
+            "content": normalize_line_endings(content),
+            "stability": stability,
+        }
+        response = requests.post(
+            f"{self.url}/compatibility-report",
+            json=payload,
+            headers=self.headers,
+            verify=self.verify,
+            timeout=HTTP_TIMEOUT,
+        )
+        if response.status_code == 404:
+            return None
+
+        def finish(response: requests.Response) -> dict[str, Any]:
+            if response.status_code == 400:
+                raise SanshainError(f"Unreadable spec (400): {sanitize(response.text)}")
+            if response.status_code != 200:
+                raise SanshainError(
+                    f"Compatibility report failed with status {response.status_code}: "
+                    f"{sanitize(response.text)}"
+                )
+            try:
+                body = response.json()
+            except (ValueError, RecursionError) as e:
+                raise SanshainError(f"Could not read the compatibility report: {e}") from e
+            if not isinstance(body, dict):
+                raise SanshainError("Could not read the compatibility report")
+            return body
+
+        return self._warned_call(response, finish)
+
     def get_server_version(self) -> str | None:
         """Return the server's own build version string, or None if unreachable."""
         try:
@@ -464,7 +506,12 @@ class SanshainClient:
             pass
 
         if status == 409 and isinstance(error_json, dict) and error_json.get("proposed_version"):
-            raise VersionConflictError(error_json.get("error", body), error_json["proposed_version"])
+            rule = error_json.get("rule")
+            raise VersionConflictError(
+                error_json.get("error", body),
+                error_json["proposed_version"],
+                rule if isinstance(rule, str) else None,
+            )
 
         # A confusing failure may just be a pre-2.0 server; check once, lazily.
         wrong_server = self._diagnose_wrong_server()

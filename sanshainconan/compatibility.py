@@ -1,0 +1,72 @@
+"""The compatibility report of Sanshain Service 2.22.0, which the command and
+the helper print after a refused provide, and the command `compatibility`
+prints on request."""
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import requests
+
+from .client import SanshainClient, SanshainError, VersionConflictError
+
+# The refusals the report explains. A 409 without a rule comes from a service
+# before 2.22.0: it is asked too, and its 404 says the report needs 2.22.0.
+REPORT_RULES = ("breaking_without_major", "immutable_ga")
+
+
+def wants_report(error: VersionConflictError) -> bool:
+    """Whether a refused provide is explained by the compatibility report."""
+    return error.rule is None or error.rule in REPORT_RULES
+
+
+def no_report_warning(url: str) -> str:
+    return f"Sanshain {url} has no compatibility report (needs 2.22.0)"
+
+
+def report_lines(report: Mapping[str, Any]) -> list[str]:
+    """The explanation, each break as `<kind> <location>: <message>`, then each
+    proposal's text and its YAML as the service sent them."""
+    lines: list[str] = []
+    explanation = report.get("explanation")
+    if isinstance(explanation, str) and explanation:
+        lines.extend(explanation.splitlines())
+    breaks = report.get("breaks")
+    for item in breaks if isinstance(breaks, list) else []:
+        if isinstance(item, dict):
+            lines.append(f"{item.get('kind', '?')} {item.get('location', '?')}: {item.get('message', '')}")
+    proposals = report.get("proposals")
+    for item in proposals if isinstance(proposals, list) else []:
+        if not isinstance(item, dict):
+            continue
+        text, snippet = item.get("text"), item.get("yaml")
+        if isinstance(text, str) and text:
+            lines.extend(text.splitlines())
+        if isinstance(snippet, str) and snippet:
+            lines.extend(snippet.splitlines())
+    return lines
+
+
+def explain_refusal(
+    client: SanshainClient,
+    error: VersionConflictError,
+    producer_name: str,
+    content: str,
+    api_type: str | None,
+    stability: str,
+    emit: Callable[[str], object],
+    warn: Callable[[str], object],
+) -> None:
+    """Print the compatibility report of a provide the service refused. The
+    refusal stays the failure: a report that cannot be had is one warning."""
+    if not wants_report(error):
+        return
+    try:
+        report = client.compatibility_report(producer_name, content, api_type, stability)
+    except (SanshainError, requests.RequestException) as e:
+        warn(f"No compatibility report: {e}")
+        return
+    if report is None:
+        warn(no_report_warning(client.url))
+        return
+    for line in report_lines(report):
+        emit(line)

@@ -3,6 +3,12 @@
 This file contains historical changelog entries for sanshain-conan.
 For recent changes, see [CHANGELOG.md](CHANGELOG.md).
 
+## [2.8.1] - 2026-12-09
+
+### Fixed
+
+- `upgrade` leaves `sanshain.yaml` as it was when it cannot apply the moves; before, the file was left empty ([sancon-1014](https://github.com/paxel/sanshain-conan/issues/31)).
+
 ## [2.8.0] - 2026-12-08
 
 ### Added

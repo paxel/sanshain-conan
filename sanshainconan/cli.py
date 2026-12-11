@@ -325,9 +325,17 @@ def main() -> None:
                     else:
                         raise SanshainError(f"Unknown apiType: {effective_type}")
                 except VersionConflictError as e:
-                    print(format_version_conflict(e, full_path, effective_type))
+                    # Flushed: the report follows on stderr and must not overtake it.
+                    print(format_version_conflict(e, full_path, effective_type), flush=True)
                     explain_refusal(
-                        client, e, config.service_name, content, effective_type, stability, print, warn
+                        client,
+                        e,
+                        config.service_name,
+                        content,
+                        effective_type,
+                        stability,
+                        lambda line: print(line, file=sys.stderr),
+                        lambda text: print(f"⚠ {text}", file=sys.stderr),
                     )
                     if not config.best_effort:
                         sys.exit(1)

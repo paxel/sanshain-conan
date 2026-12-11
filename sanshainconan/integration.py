@@ -187,7 +187,7 @@ class Sanshain:
                     content,
                     effective_type,
                     self.stability,
-                    lambda line: self.conanfile.output.info(f"Sanshain: {line}"),
+                    self._warn,
                     self._warn,
                 )
                 raise

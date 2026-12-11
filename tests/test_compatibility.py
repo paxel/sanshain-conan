@@ -144,17 +144,20 @@ class ServiceTestCase(unittest.TestCase):
             yaml.dump(config, f)
 
     def run_cli(self, *argv: str) -> tuple[int, str]:
-        out = io.StringIO()
+        """The exit code and stdout and stderr together; each stream alone in
+        self.stdout and self.stderr."""
+        out, err = io.StringIO(), io.StringIO()
         code = 0
         config = os.path.join(self.folder, "sanshain.yaml")
         with mock.patch.dict(os.environ, {}, clear=True):
             with mock.patch("sys.argv", ["sanshain-conan", "--config", config, *argv]):
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     try:
                         main()
                     except SystemExit as e:
                         code = e.code if isinstance(e.code, int) else 1
-        return code, out.getvalue()
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return code, self.stdout + self.stderr
 
 
 class TestClient(ServiceTestCase):
@@ -233,9 +236,8 @@ class TestRefusedProvide(ServiceTestCase):
         self.service.answers["/compatibility-report"] = (200, REFUSED_REPORT)
         code, out = self.run_cli("provide")
         self.assertEqual(code, 1)
-        self.assertIn("✗ Version conflict: version 1.0.0 is taken", out)
-        self.assertIn("\n".join(REFUSED_LINES), out)
-        self.assertLess(out.index("Version conflict"), out.index(REFUSED_LINES[0]))
+        self.assertIn("✗ Version conflict: version 1.0.0 is taken", self.stdout)
+        self.assertEqual(self.stderr, "\n".join(REFUSED_LINES) + "\n")
         self.assertEqual(
             self.service.report_requests(),
             [{"producername": "svc", "api_type": "openapi", "content": SPEC, "stability": "snapshot"}],
@@ -277,7 +279,7 @@ class TestRefusedProvide(ServiceTestCase):
         self.service.answers["/compatibility-report"] = (500, {"error": "boom"})
         code, out = self.run_cli("provide")
         self.assertEqual(code, 1)
-        self.assertIn("⚠ No compatibility report: Compatibility report failed with status 500", out)
+        self.assertIn("⚠ No compatibility report: Compatibility report failed with status 500", self.stderr)
         self.assertIn("✗ Version conflict", out)
 
     def test_best_effort_goes_on_after_the_report(self) -> None:
@@ -294,8 +296,8 @@ class TestCompatibilityCommand(ServiceTestCase):
         self.service.answers["/compatibility-report"] = (200, ACCEPTED_REPORT)
         code, out = self.run_cli("compatibility")
         self.assertEqual(code, 0)
-        self.assertIn("Nothing breaks.", out)
-        self.assertIn("✓ Would be accepted as 1.1.0 (snapshot)", out)
+        self.assertIn("Nothing breaks.", self.stdout)
+        self.assertIn("✓ Would be accepted as 1.1.0 (snapshot)", self.stdout)
         self.assertEqual(self.service.paths(), ["/compatibility-report"])
 
     def test_a_refused_spec_prints_the_report_and_exits_1(self) -> None:
@@ -368,8 +370,8 @@ class TestHelper(ServiceTestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             return Sanshain(conanfile)
 
-    def info_lines(self, sanshain: Sanshain) -> list[str]:
-        return [c.args[0] for c in sanshain.conanfile.output.info.call_args_list]
+    def warning_lines(self, sanshain: Sanshain) -> list[str]:
+        return [c.args[0] for c in sanshain.conanfile.output.warning.call_args_list]
 
     def test_the_report_goes_out_before_the_refusal(self) -> None:
         self.service.answers["/provide"] = (409, conflict("breaking_without_major"))
@@ -377,9 +379,7 @@ class TestHelper(ServiceTestCase):
         sanshain = self.helper()
         with self.assertRaises(VersionConflictError):
             sanshain.provide()
-        self.assertEqual(
-            self.info_lines(sanshain)[-len(REFUSED_LINES) :], [f"Sanshain: {x}" for x in REFUSED_LINES]
-        )
+        self.assertEqual(self.warning_lines(sanshain), [f"Sanshain: {x}" for x in REFUSED_LINES])
 
     def test_a_conflict_without_a_rule_asks_for_no_report(self) -> None:
         self.service.answers["/provide"] = (409, conflict(None))

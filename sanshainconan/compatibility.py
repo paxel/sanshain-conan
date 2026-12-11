@@ -9,14 +9,15 @@ import requests
 
 from .client import SanshainClient, SanshainError, VersionConflictError
 
-# The refusals the report explains. A 409 without a rule comes from a service
-# before 2.22.0: it is asked too, and its 404 says the report needs 2.22.0.
+# The refusals the report explains. A 409 without a rule is not asked: a
+# service before 2.22.0 sends no rule, and on 2.22.0 a message-contract
+# conflict has none either, which the report's rules would not describe.
 REPORT_RULES = ("breaking_without_major", "immutable_ga")
 
 
 def wants_report(error: VersionConflictError) -> bool:
     """Whether a refused provide is explained by the compatibility report."""
-    return error.rule is None or error.rule in REPORT_RULES
+    return error.rule in REPORT_RULES
 
 
 def no_report_warning(url: str) -> str:

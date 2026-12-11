@@ -209,10 +209,10 @@ class TestClient(ServiceTestCase):
 
 class TestReport(unittest.TestCase):
     def test_the_rules_the_report_explains(self) -> None:
-        for rule in ("breaking_without_major", "immutable_ga", None):
+        for rule in ("breaking_without_major", "immutable_ga"):
             self.assertTrue(wants_report(VersionConflictError("taken", "2.0.0", rule)), rule)
-        for rule in ("snapshot_on_ga", "snapshot_owned"):
-            self.assertFalse(wants_report(VersionConflictError("taken", "2.0.0", rule)), rule)
+        for other in ("snapshot_on_ga", "snapshot_owned", None):
+            self.assertFalse(wants_report(VersionConflictError("taken", "2.0.0", other)), other)
 
     def test_explanation_breaks_then_proposals(self) -> None:
         self.assertEqual(report_lines(REFUSED_REPORT), REFUSED_LINES)
@@ -257,8 +257,16 @@ class TestRefusedProvide(ServiceTestCase):
             self.assertEqual(code, 1)
             self.assertEqual(self.service.paths(), ["/provide"], rule)
 
-    def test_an_older_service_warns_once_and_the_provide_fails_as_before(self) -> None:
+    def test_a_conflict_without_a_rule_asks_for_no_report(self) -> None:
         self.service.answers["/provide"] = (409, conflict(None))
+        code, out = self.run_cli("provide")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.service.paths(), ["/provide"])
+        self.assertNotIn("compatibility report", out)
+        self.assertIn("Publish as 2.0.0", out)
+
+    def test_a_service_without_the_report_warns_once(self) -> None:
+        self.service.answers["/provide"] = (409, conflict("breaking_without_major"))
         code, out = self.run_cli("provide")
         self.assertEqual(code, 1)
         self.assertIn(f"⚠ Sanshain {self.service.url} has no compatibility report (needs 2.22.0)", out)
@@ -373,8 +381,16 @@ class TestHelper(ServiceTestCase):
             self.info_lines(sanshain)[-len(REFUSED_LINES) :], [f"Sanshain: {x}" for x in REFUSED_LINES]
         )
 
-    def test_an_older_service_is_one_warning(self) -> None:
+    def test_a_conflict_without_a_rule_asks_for_no_report(self) -> None:
         self.service.answers["/provide"] = (409, conflict(None))
+        sanshain = self.helper()
+        with self.assertRaises(VersionConflictError):
+            sanshain.provide()
+        self.assertEqual(self.service.paths(), ["/provide"])
+        sanshain.conanfile.output.warning.assert_not_called()
+
+    def test_a_service_without_the_report_is_one_warning(self) -> None:
+        self.service.answers["/provide"] = (409, conflict("immutable_ga"))
         sanshain = self.helper()
         with self.assertRaises(VersionConflictError):
             sanshain.provide()

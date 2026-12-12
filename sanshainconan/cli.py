@@ -4,6 +4,8 @@ import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+import requests
+
 from .annotations import fill_annotations, parse_set
 from .cache import SanshainCache
 from .catalog import run_catalog
@@ -17,6 +19,7 @@ from .client import (
     resolve_stream,
     stream_declared,
 )
+from .compatibility import explain_refusal, no_report_warning, report_lines
 from .config import ConfigError, SanshainConfig, env_flag, load_config, puzzled_cat, require_file_name
 from .upgrade import ALERT_CAT, apply_yaml_moves, yaml_moves
 
@@ -137,6 +140,11 @@ def main() -> None:
         "never commits (needs Service 2.20.0)",
     )
     subparsers.add_parser(
+        "compatibility",
+        help="Print the compatibility report of the provided specs without providing them "
+        "(needs Service 2.22.0)",
+    )
+    subparsers.add_parser(
         "catalog",
         help="Push the catalogInfo file (Backstage catalog-info.yaml) to Sanshain (needs Service 2.4.0)",
     )
@@ -210,6 +218,22 @@ def main() -> None:
                     sys.exit(1)
                 print(f"⚠ {e}")
                 print("Continuing (best effort)")
+            return
+
+        if args.command == "compatibility":
+            if not config.service_name:
+                if strict:
+                    print("serviceName is required (in sanshain.yaml or via environment)")
+                    sys.exit(1)
+                print(
+                    "⚠ No serviceName configured. Skipping compatibility. "
+                    "Set strict: true to fail in this case."
+                )
+                return
+            config_dir = os.path.dirname(os.path.abspath(args.config))
+            stability = resolve_stability(args.ga, config.auto_ga, stream_declared(args.trunk, args.tag))
+            if not run_compatibility(client, config, config_dir, stability):
+                sys.exit(1)
             return
 
         if args.command == "provide":
@@ -301,7 +325,19 @@ def main() -> None:
                     else:
                         raise SanshainError(f"Unknown apiType: {effective_type}")
                 except VersionConflictError as e:
-                    print(format_version_conflict(e, full_path, effective_type))
+                    # Flushed: the report follows on stderr and must not overtake it.
+                    print(format_version_conflict(e, full_path, effective_type), flush=True)
+                    explain_refusal(
+                        client,
+                        e,
+                        config.service_name,
+                        file_path,
+                        content,
+                        effective_type,
+                        stability,
+                        lambda line: print(line, file=sys.stderr),
+                        lambda text: print(f"⚠ {text}", file=sys.stderr),
+                    )
                     if not config.best_effort:
                         sys.exit(1)
                     print("Continuing (best effort)")
@@ -512,6 +548,59 @@ def main() -> None:
         if loaded is None or not loaded.best_effort:
             sys.exit(1)
         print("Continuing (best effort)")
+
+
+def spec_files(entry: Mapping[str, Any]) -> list[tuple[str, str | None]]:
+    """The spec files of a provide entry with their apiType; none for a retired one."""
+    if entry.get("retired"):
+        return []
+    files: list[tuple[str, str | None]] = []
+    if "file" in entry:
+        files.append((entry["file"], entry.get("apiType")))
+    for key, api_type in (("openApiFile", "openapi"), ("asyncApiFile", "asyncapi"), ("protoFile", "proto")):
+        if key in entry:
+            files.append((entry[key], api_type))
+    return files
+
+
+def run_compatibility(
+    client: SanshainClient, config: SanshainConfig, config_dir: str, stability: str
+) -> bool:
+    """Print the compatibility report of every provided spec without providing it
+    (sancon-1015). False when one would be refused or failed, unless best effort."""
+    entries = ([config.provide] if config.provide else []) + list(config.provides)
+    ok = True
+    for entry in entries:
+        for file_path, api_type in spec_files(entry):
+            effective_type = api_type or "openapi"
+            try:
+                full_path = os.path.join(config_dir, file_path)
+                if not os.path.exists(full_path):
+                    raise SanshainError(f"File not found: {full_path}")
+                with open(full_path, encoding="utf-8-sig") as f:  # UTF-8, BOM stripped
+                    content = f.read()
+                report = client.compatibility_report(config.service_name, content, effective_type, stability)
+            except StrictError:
+                raise
+            except (SanshainError, OSError, requests.RequestException) as e:
+                print(f"✗ {e}")
+                if not config.best_effort:
+                    return False
+                print("Continuing (best effort)")
+                continue
+            if report is None:
+                # An older service has no report for any spec: one warning, and the command goes on.
+                warn(no_report_warning(client.url))
+                return ok
+            for line in report_lines(report, file_path):
+                print(line)
+            if report.get("accepted") is True:
+                continue
+            if config.best_effort:
+                print("Continuing (best effort)")
+            else:
+                ok = False
+    return ok
 
 
 def run_upgrade(client: SanshainClient, requires: Sequence[Mapping[str, Any]], config_path: str) -> None:

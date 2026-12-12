@@ -1,6 +1,9 @@
 # Release on tag: `git tag v2.5.1 && git push github v2.5.1` produces everything.
+# The tag goes on the head of the release's pull request once its checks are green, with
+# summer merged into it first; the pull request is merged after the release went through.
+# Without a release, the pull request is merged back as it is.
 #
-#   version      - the tag names the version pyproject.toml carries
+#   version     - the tag names the version pyproject.toml carries
 #   gate         - paxel/gates release-gate.yml: no open alert or SonarQube Cloud finding that
 #                  is not accepted, no known vulnerability, no licence outside the allowlist,
 #                  and a CHANGELOG section for the version
@@ -51,10 +54,12 @@ jobs:
 
   gate:
     needs: version
-    uses: paxel/gates/.github/workflows/release-gate.yml@dbf6f6086174ef97fe465d3ffee31bf3985f5b81 # v1.4.1
+    uses: paxel/gates/.github/workflows/release-gate.yml@a013f8be12f5a9be272ab306b5643f3fb2d7604f # v1.6.2
     permissions:
       contents: read
       security-events: read
+      pull-requests: read
+      checks: read
     with:
       version: ${{ needs.version.outputs.version }}
     secrets:
@@ -90,7 +95,7 @@ jobs:
 
   provenance:
     needs: build
-    uses: paxel/gates/.github/workflows/provenance.yml@dbf6f6086174ef97fe465d3ffee31bf3985f5b81 # v1.4.1
+    uses: paxel/gates/.github/workflows/provenance.yml@a013f8be12f5a9be272ab306b5643f3fb2d7604f # v1.6.2
     permissions:
       contents: read
       id-token: write

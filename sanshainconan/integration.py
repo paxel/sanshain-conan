@@ -30,11 +30,13 @@ from .client import (
     SanshainClient,
     SanshainError,
     StrictError,
+    VersionConflictError,
     resolve_origin,
     resolve_stability,
     resolve_stream,
     stream_declared,
 )
+from .compatibility import explain_refusal
 from .config import ConfigError, load_config, puzzled_cat, require_file_name
 from .upgrade import ALERT_CAT
 
@@ -140,41 +142,56 @@ class Sanshain:
                 f"(stability: {self.stability})"
             )
 
-            if effective_type == "openapi":
-                response = self._call(
-                    self.client.provide,
+            try:
+                if effective_type == "openapi":
+                    response = self._call(
+                        self.client.provide,
+                        self.config.service_name,
+                        content,
+                        self.stability,
+                        trunk=self.trunk,
+                        tag=self.tag,
+                        origin=self.origin,
+                        annotations=self.annotations,
+                    )
+                elif effective_type == "asyncapi":
+                    response = self._call(
+                        self.client.provide_asyncapi,
+                        self.config.service_name,
+                        content,
+                        self.stability,
+                        trunk=self.trunk,
+                        tag=self.tag,
+                        origin=self.origin,
+                        annotations=self.annotations,
+                    )
+                elif effective_type == "proto" or effective_type == "grpc":
+                    response = self._call(
+                        self.client.provide_proto,
+                        self.config.service_name,
+                        content,
+                        self.stability,
+                        trunk=self.trunk,
+                        tag=self.tag,
+                        origin=self.origin,
+                        annotations=self.annotations,
+                    )
+                else:
+                    return False
+            except VersionConflictError as e:
+                # The report goes out before the refusal does, which stays the failure.
+                explain_refusal(
+                    self.client,
+                    e,
                     self.config.service_name,
+                    file_path,
                     content,
+                    effective_type,
                     self.stability,
-                    trunk=self.trunk,
-                    tag=self.tag,
-                    origin=self.origin,
-                    annotations=self.annotations,
+                    self._warn,
+                    self._warn,
                 )
-            elif effective_type == "asyncapi":
-                response = self._call(
-                    self.client.provide_asyncapi,
-                    self.config.service_name,
-                    content,
-                    self.stability,
-                    trunk=self.trunk,
-                    tag=self.tag,
-                    origin=self.origin,
-                    annotations=self.annotations,
-                )
-            elif effective_type == "proto" or effective_type == "grpc":
-                response = self._call(
-                    self.client.provide_proto,
-                    self.config.service_name,
-                    content,
-                    self.stability,
-                    trunk=self.trunk,
-                    tag=self.tag,
-                    origin=self.origin,
-                    annotations=self.annotations,
-                )
-            else:
-                return False
+                raise
             self._report_harvest(response)
             return True
 

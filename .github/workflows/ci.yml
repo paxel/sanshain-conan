@@ -21,11 +21,11 @@ jobs:
   # Known vulnerabilities and licences of every dependency: osv-scanner decided by gates'
   # osv_gate.py. What is accepted stands in osv-scanner.toml.
   vulns:
-    uses: paxel/gates/.github/workflows/vulns.yml@a013f8be12f5a9be272ab306b5643f3fb2d7604f # v1.6.2
+    uses: paxel/gates/.github/workflows/vulns.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
 
   # On the Python .python-version pins.
   python:
-    uses: paxel/gates/.github/workflows/python.yml@a013f8be12f5a9be272ab306b5643f3fb2d7604f # v1.6.2
+    uses: paxel/gates/.github/workflows/python.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
 
   # `requires-python` in pyproject.toml promises this floor, so the package is tested and
   # built on it, not just declared. Keep in sync with that line.
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.11"
       # Only the locked versions, only wheels: no dependency is built from its source archive,
@@ -57,6 +57,7 @@ jobs:
 
   sonar:
     needs: python
-    uses: paxel/gates/.github/workflows/sonar.yml@a013f8be12f5a9be272ab306b5643f3fb2d7604f # v1.6.2
-    secrets:
-      sonar-token: ${{ secrets.SQ_TOKEN }}
+    uses: paxel/gates/.github/workflows/sonar.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    permissions:
+      contents: read
+      id-token: write
